@@ -2782,8 +2782,17 @@ function placeTrack(c){
 }
 // every track end in a tile must have a partner it can reach with a gentle curve (no sharp 60° hairpins)
 function portalPos(c,e){const m=mid(c,e).setY(TOP),d=m.clone().sub(c.pos).setY(0),L=d.length()+0.155;return c.pos.clone().addScaledVector(d.normalize(),L)}
+// no tunnel mouths (or their rocky mounds) in the waterfall, its pond or the river
+const _wetP=new Map();
+function wetPortal(c,e){const R=MAP.river;if(!R)return false;const k=c.k+'_'+e;if(_wetP.has(k))return _wetP.get(k);
+  const p=portalPos(c,e),dir=p.clone().sub(c.pos).setY(0).normalize(),L=Math.max(0.01,Math.hypot(R.pc.x-R.lip.x,R.pc.z-R.lip.z));let wet=false;
+  for(const back of[-0.5,0,0.5,1])for(const sd of[-0.8,0,0.8]){const x=p.x-dir.x*back-dir.z*sd,z=p.z-dir.z*back+dir.x*sd;
+    const t=Math.max(0,Math.min(1,((x-R.lip.x)*(R.pc.x-R.lip.x)+(z-R.lip.z)*(R.pc.z-R.lip.z))/(L*L)));
+    if(Math.hypot(x-R.lip.x-(R.pc.x-R.lip.x)*t,z-R.lip.z-(R.pc.z-R.lip.z)*t)<0.55||Math.hypot(x-R.pc.x,z-R.pc.z)<pondR(Math.atan2(z-R.pc.z,x-R.pc.x))+0.12)wet=true;
+    if(!wet&&back<=0.5)for(let i=0;i<R.field.length;i+=2)if(Math.hypot(x-R.field[i].x,z-R.field[i].z)<R.hw[i]+0.06){wet=true;break}}
+  _wetP.set(k,wet);return wet}
 function gentle(c,e){
-  if(c.cliff){if(c.conns.has(e))return true;if(c.conns.size)return false;   // one tunnel per rock tile…
+  if(c.cliff){if(c.conns.has(e))return true;if(c.conns.size||wetPortal(c,e))return false;   // one tunnel per rock tile, never in the water…
     const P=portalPos(c,e);                                                     // …and never right next to another tunnel mouth
     for(const o of cells.values())if(o!==c&&o.cliff&&o.conns.size&&o.pos.distanceTo(c.pos)<4.5)for(const f of o.conns)if(portalPos(o,f).distanceTo(P)<1.25)return false;
     return true}
@@ -3395,15 +3404,22 @@ function makeSeg(c,aE,bE,A,C,B){
 }
 const TUN=9;
 // a straight tunnel right through the plateau: from the face of cell b (entered going direction d) to the far side
-function makePass(b,d){let x=b;
-  for(let k=0;k<7;k++){const n=nb(x,d);if(!n)return null;
-    if(n.plateau){x=n;continue}
-    if(n.cliff||n.water||n.beach&&false)return null;
-    if(x!==b&&!gentle(x,d))return null;if(!gentle(n,opp(d)))return null;
-    const P={a:b,ea:opp(d),b:x,eb:d};x.conns.add(d);n.conns.add(opp(d));b.pass=x.pass=P;
-    if(!n.track){n.track=true;clearDeco(n)}rumble();
-    return[x,n]}
-  return null}
+function findPass(b,d){let x=b;
+  const free=n=>n&&!n.cliff&&!n.water;
+  for(let k=0;k<7;k++){const n=nb(x,d);if(!n)break;if(n.plateau){x=n;continue}
+    if(free(n)&&(x!==b?gentle(x,d):false)&&gentle(n,opp(d)))return[x,d,n];break}
+  // straight through is no good (the waterfall, another tunnel…): bend a little to the nearest good spot
+  const A=mid(b,opp(d)),D=b.pos.clone().sub(A).setY(0).normalize();let best=null,bs=1e9;
+  for(const c of MAP.plateau){if(c===b||c.conns.size)continue;
+    for(const f of[d,(d+1)%NDIR,(d+NDIR-1)%NDIR]){const n=nb(c,f);if(!free(n))continue;
+      const v=mid(c,f).sub(A).setY(0),L=v.length(),F=mid(c,f).sub(c.pos).setY(0).normalize();v.normalize();
+      const a=Math.acos(Math.min(1,v.dot(D))),g=Math.acos(Math.min(1,v.dot(F)));if(L<1.6||a>0.62||g>0.62)continue;
+      const sc=a*3+g*2+L*0.15;if(sc<bs&&gentle(c,f)&&gentle(n,opp(f))){bs=sc;best=[c,f,n]}}}
+  return best}
+function makePass(b,d){const g=findPass(b,d);if(!g)return null;const[x,f,n]=g;
+  const P={a:b,ea:opp(d),b:x,eb:f};x.conns.add(f);n.conns.add(opp(f));b.pass=x.pass=P;
+  if(!n.track){n.track=true;clearDeco(n)}rumble();
+  return[x,n]}
 function passSeg(n,entry,forward){const P=n.pass,fromA=n===P.a&&entry===P.ea,o=fromA?P.b:P.a,oe=fromA?P.eb:P.ea;
   const A=mid(n,entry).setY(TOP),B=mid(o,oe).setY(TOP);
   const s=forward?makeSeg(o,entry,oe,A,null,B):makeSeg(o,oe,entry,B,null,A);
