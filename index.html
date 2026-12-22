@@ -4109,7 +4109,20 @@ function makeFall(n,size,map,col,blend,vcol){
   return{p,n,ph:Array.from({length:n},()=>Math.random()*6.28)}}
 window.__wxp=()=>[rainP,snowP,leafP];
 const QN=TIER===2?1:TIER===1?0.6:0.35;
-const rainP=makeFall(Math.round(800*QN),19,streakTex,0xcfdcff),snowP=makeFall(Math.round(600*QN),10,poolTex,0xffffff),leafP=makeFall(Math.round(110*QN),14,leafTex,0xffffff,null,true);
+const rainP=makeFall(Math.round(800*QN),19,streakTex,0xcfdcff),snowP=makeFall(Math.round(600*QN),10,poolTex,0xffffff),leafP=makeFall(Math.round(150*QN),14,leafTex,0xffffff,null,true);
+// falling leaves are real little folded leaves, in scale with the trees; the points above only steer them
+leafP.p.material.visible=false;
+const leafMesh=(()=>{const g=new THREE.BufferGeometry(),a=[-0.5,0,0],b=[0.5,0,0],l=[0.02,0.1,0.27],q=[0.02,0.1,-0.27],st=[-0.72,0.03,0];
+  g.setAttribute('position',new THREE.Float32BufferAttribute([...a,...l,...b, ...a,...b,...q, ...st,...a.map((v,i)=>i===2?0.03:v),...a.map((v,i)=>i===2?-0.03:v)],3));g.computeVertexNormals();
+  const m=new THREE.InstancedMesh(g,new THREE.MeshLambertMaterial({side:THREE.DoubleSide}),leafP.n),c=new THREE.Color();
+  for(let i=0;i<leafP.n;i++)m.setColorAt(i,c.setHex(pick([0xe8742a,0xd8462a,0xf0b030,0xb8602a,0xd99a2b])).offsetHSL(0,0,rnd(-0.05,0.05)));
+  m.frustumCulled=false;m.visible=false;scene.add(m);return m})();
+const _lfE=new THREE.Euler(),_lfQ=new THREE.Quaternion(),_lfP=new V3(),_lfS=new V3(),_lfM=new THREE.Matrix4();
+function drawLeaves(){const n=leafP.p.visible?leafP.p.geometry.drawRange.count:0;leafMesh.visible=n>0;leafMesh.count=n;if(!n)return;
+  const d=leafP.p.geometry.attributes.position.array,ppu=cam.zoom*window.innerWidth/(cam.right-cam.left),sz=Math.max(0.1,5.5/ppu);      // never smaller than a speck
+  for(let i=0;i<n;i++){const h=leafP.ph[i],t=time*(1.3+(h%1)*1.4)+h*3;_lfE.set(Math.sin(t)*1.1,t*0.7+h,Math.cos(t*0.8)*0.9);
+    _lfM.compose(_lfP.set(d[i*3],d[i*3+1],d[i*3+2]),_lfQ.setFromEuler(_lfE),_lfS.setScalar(sz*(0.8+0.4*((h*5)%1))));leafMesh.setMatrixAt(i,_lfM)}
+  leafMesh.instanceMatrix.needsUpdate=true}
 function stepFall(F,amt,dt,vy,wind,wob){
   const n=Math.round(F.n*Math.min(1,amt));F.p.visible=n>0;if(!n)return;F.p.geometry.setDrawRange(0,n);
   const a=F.p.geometry.attributes.position,d=a.array,W=WB.x1-WB.x0,D=WB.z1-WB.z0;
@@ -4257,7 +4270,7 @@ function updateWeather(dt){
   // particles
   rainP.p.visible=false;updateRain(o,dt);
   stepFall(snowP,o.snowF,dt,1.1,o.wind*0.7,0.35);
-  stepFall(leafP,o.leaves,dt,0.7,o.wind*1.1,0.6);
+  stepFall(leafP,o.leaves,dt,0.7,o.wind*1.1,0.6);drawLeaves();
   rainP.p.material.opacity=0.5;snowP.p.material.opacity=0.95;
   // critters and night lights react
   const bad=Math.max(o.rain,o.snowF,o.snow);
