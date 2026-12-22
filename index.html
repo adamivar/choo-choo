@@ -4042,6 +4042,9 @@ renderer.setAnimationLoop(()=>{
 #hi .top img{width:64px;height:64px;border-radius:15px;flex:none}
 #hi h2{margin:0;font-size:22px;line-height:1.15;text-wrap:balance}
 #hi p{margin:5px 0 0;font-size:15px;line-height:1.35;color:#4c5f40}
+#hi .who{display:flex;align-items:center;gap:8px;margin:0 18px 10px;font-size:15px;font-weight:600}
+#hi select{flex:1;min-width:0;min-height:44px;font:inherit;font-size:16px;color:#23381a;background:#fff;border:2px solid #cdbf98;border-radius:12px;padding:0 10px}
+#hi select:focus-visible{outline:3px solid #2d6cdf;outline-offset:2px}
 #hi .mid{overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;padding:0 14px}
 #hi ol{list-style:none;margin:0;padding:0}
 #hi li{display:flex;gap:14px;align-items:center;padding:10px 0;border-top:2px solid #efe4c8}
@@ -4080,44 +4083,57 @@ renderer.setAnimationLoop(()=>{
     +(btn==='share-mid'?[22,48,102,128].map(x=>`<rect x="${x-6}" y="${y-6}" width="12" height="12" rx="3" fill="#d5dbca"/>`).join('')+share(75,y)+tap(75,y,17)
       :txt(20,y+3.6,10,'Choo Choo')+(btn==='share'?share(128,y):btn==='lines'?[-5,0,5].map(d=>`<path d="M121 ${y+d}h14" stroke="${T}" stroke-width="2.4" stroke-linecap="round"/>`).join(''):dots(128,y,btn==='v'))+tap(128,y))};
   // a menu with one row picked out
-  const menu=(label,icon)=>`<rect x="10" y="-8" width="130" height="122" rx="12" fill="#fff"/><path d="M24 14h64M24 30h82M24 86h70" stroke="#d5dbca" stroke-width="6" stroke-linecap="round"/><rect x="14" y="43" width="122" height="30" rx="8" fill="#ffe08a" stroke="#c22f26" stroke-width="2.5"/>${icon(29,58)}${txt(41,62,12,label,label.length>13?'textLength="90" lengthAdjust="spacingAndGlyphs" style="font-size:'+(label.length>15?9.6:11.5)+'px"':'')}`;
+  const menu=(label,icon)=>`<rect x="10" y="-8" width="130" height="122" rx="12" fill="#fff"/><path d="M24 14h64M24 30h82M24 86h70" stroke="#d5dbca" stroke-width="6" stroke-linecap="round"/><rect x="14" y="43" width="122" height="30" rx="8" fill="#ffe08a" stroke="#c22f26" stroke-width="2.5"/>${icon(29,58)}${txt(41,62,12,label,label.length>13?'textLength="90" lengthAdjust="spacingAndGlyphs" style="font-size:'+(label.length>19?8.2:label.length>15?9.6:11.5)+'px"':'')}`;
   const yes=label=>`<rect x="14" y="12" width="122" height="76" rx="12" fill="#fff"/><image href="icon-192.png" x="26" y="22" width="26" height="26"/><path d="M62 30h52M62 41h34" stroke="#d5dbca" stroke-width="6" stroke-linecap="round"/><rect x="76" y="58" width="50" height="22" rx="11" fill="#1f6fe0"/><text x="101" y="73" text-anchor="middle" font-size="11.5" font-weight="700" font-family="system-ui,sans-serif" fill="#fff">${label}</text>${tap(101,69,25)}`;
   const home=()=>`<rect width="150" height="100" fill="#7fb8e8"/>`+[0,1,2,3,4,5,6,7].map(i=>i===5?'':`<rect x="${14+(i%4)*33}" y="${18+(i>3?38:0)}" width="24" height="24" rx="6" fill="#fff" opacity=".6"/>`).join('')+`<image href="icon-192.png" x="44" y="53" width="30" height="30"/>`+tap(59,68,22);
   const S=(p,t,s)=>({p,t,s});
-  const addHome=S(svg(menu('Add to Home Screen',plus),'Menu with Add to Home Screen picked out'),'Tap <u>Add to Home Screen</u>','You may need to scroll down.');
-  function steps(){
-    if(/FBAN|FBAV|FB_IAB|Instagram|Snapchat|TikTok|musical_ly|Line\/|; wv\)/i.test(U))return{sub:'First, open this page in your normal web browser.',list:[
-      S(svg(bar(true,ios?'h':'v'),'Dots button at the top'),'Tap the <u>dots</u>','Usually in a top corner.'),
-      S(svg(menu('Open in browser',out),'Menu with Open in browser picked out'),'Tap <u>Open in browser</u>','It may say Chrome or Safari. The next steps show there.')]};
-    const last=S(svg(home(),'Home screen with the train icon'),'Tap the <u>train</u> to play!');
-    if(ios){const add=S(svg(yes('Add'),'Add button'),'Tap <u>Add</u>'),sh=S(svg(menu('Share',share),'Menu with Share picked out'),'Tap <u>Share</u>');
-      if(ipad||/CriOS|FxiOS|EdgiOS/.test(U))return{list:[S(svg(bar(true,'share'),'Share button at the top'),'Tap the <u>Share</u> button','The box with an arrow, near the top.'),addHome,add,last]};
-      const v=+(U.match(/Version\/(\d+)/)||[])[1]||0;
-      return v>=26?{list:[S(svg(bar(false,'h'),'Three dots button at the bottom'),'Tap the <u>three dots</u>','No dots? Tap the box with an arrow, then skip to step 3.'),sh,addHome,add,last]}
-        :{list:[S(svg(bar(false,'share-mid'),'Share button at the bottom'),'Tap the <u>Share</u> button','The box with an arrow.'),addHome,add,last]}}
-    const inst=S(svg(yes('Install'),'Install button'),'Tap <u>Install</u>','It may say Add.');
-    if(/SamsungBrowser/.test(U))return{list:[S(svg(bar(false,'lines'),'Three lines button at the bottom'),'Tap the <u>three lines</u>','In the bottom corner.'),
-      S(svg(menu('Add to',plus),'Menu with Add to picked out'),'Tap <u>Add to</u>, then <u>Home screen</u>'),S(svg(yes('Add'),'Add button'),'Tap <u>Add</u>'),last]};
-    // Firefox: links opened from other apps show in a small Firefox window whose menu can't add to the home screen
-    if(/Firefox|Focus|Klar/.test(U))return{list:[S(svg(bar(true,'v'),'Three dots button next to the web address'),'Tap the <u>three dots</u>','Next to the web address, at the top or bottom.'),
-      S(svg(menu('Open in Firefox',out),'Menu with Open in Firefox picked out'),'See <u>Open in Firefox</u>? Tap it','Then tap the three dots again. If it\'s not there, go to step 3.'),
-      S(svg(menu('Add to Home screen',plus),'Menu with Add to Home screen picked out'),'Tap <u>Add to Home screen</u>','It may say Add app, or be under More.'),
-      S(svg(yes('Add'),'Add button'),'Tap <u>Add</u>','If it asks again, tap Add again.'),last]};
-    return{list:[S(svg(bar(true,'v'),'Three dots button at the top right'),'Tap the <u>three dots</u>','In the top corner.'),
-      S(svg(menu('Add to Home screen',plus),'Menu with Add to Home screen picked out'),'Tap <u>Add to Home screen</u>','Or Install app. Not there? Tap Open in Chrome, then try again.'),inst,last]}}
+  // ---- which browser is this? Best guess from what the browser says about itself; people can change it in the guide
+  const brands=((navigator.userAgentData||{}).brands||[]).map(b=>b.brand).join(' ');
+  function guess(){
+    if(/FBAN|FBAV|FB_IAB|Instagram|Snapchat|TikTok|musical_ly|Line\/|GSA\/|; wv\)/i.test(U))return'inapp';
+    if(ios)return/CriOS/.test(U)?'chrome':/FxiOS/.test(U)?'firefox':/EdgiOS/.test(U)?'edge':/Version\/\d+.*Safari/.test(U)?'safari':'other';
+    return/SamsungBrowser/.test(U)?'samsung':/Firefox|Focus|Klar/.test(U)?'firefox':/EdgA?\//.test(U)||/Edge/.test(brands)?'edge':/OPR\/|OPT\/|Opera/.test(U+brands)?'opera'
+      :/DuckDuckGo|Ddg\//.test(U)||/DuckDuckGo/.test(brands)?'duck':navigator.brave||/Brave/.test(brands)?'brave':/Chrome\//.test(U)?'chrome':'other'}
+  const NAMES=ios?{safari:'Safari',chrome:'Chrome',firefox:'Firefox',edge:'Edge',other:'another browser',inapp:'a link inside an app'}
+    :{chrome:'Chrome',samsung:'Samsung Internet',firefox:'Firefox',edge:'Edge',opera:'Opera',brave:'Brave',duck:'DuckDuckGo',other:'another browser',inapp:'a link inside an app'};
+  const pic=(p,l)=>svg(p,l),row=(label,icon,t,s)=>S(pic(menu(label,icon),`Menu with ${label} picked out`),t||`Tap <u>${label}</u>`,s);
+  const dot=(top,kind,s)=>S(pic(bar(top,kind),'Menu button'),kind==='lines'?'Tap the <u>three lines</u>':'Tap the <u>three dots</u>',s);
+  const ell=(x,y)=>dots(x,y);
+  function steps(k){
+    if(k==='inapp')return[dot(true,ios?'h':'v','Usually in a top corner.'),row('Open in browser',out,'','It may say Chrome or Safari. The next steps show there.')];
+    const last=S(pic(home(),'Home screen with the train icon'),'Tap the <u>train</u> to play!'),ok=(w,s)=>S(pic(yes(w),`${w} button`),`Tap <u>${w}</u>`,s);
+    if(ios){const add=ok('Add'),ah=row('Add to Home Screen',plus,'','You may need to scroll down.'),sh=row('Share',share);
+      const box=(top,mid,s)=>S(pic(bar(top,mid?'share-mid':'share'),'Share button'),'Tap the <u>Share</u> button',s);
+      if(k==='safari'){if(ipad)return[box(true,0,'The box with an arrow, near the top.'),ah,add,last];
+        const v=+(U.match(/Version\/(\d+)/)||[])[1]||0;
+        return v>=26?[dot(false,'h','No dots? Tap the box with an arrow, then skip to step 3.'),sh,ah,add,last]:[box(false,1,'The box with an arrow.'),ah,add,last]}
+      if(k==='chrome')return[box(true,0,'The box with an arrow, next to the web address.'),ah,add,last];
+      return[dot(false,k==='firefox'?'lines':'h','See a box with an arrow instead? Tap it, then skip to step 3.'),sh,ah,add,last]}
+    const inst=ok('Install','It may say Add.'),app=(n,top)=>`See Open in ${n}? Tap that first, then tap the ${top||'dots'} again.`;
+    const hs=s=>row('Add to Home screen',plus,'',s||'It may say Install app.');
+    switch(k){
+      case'samsung':return[dot(false,'lines','In the bottom corner.'),row('Add page to',plus,'','It may say Add to.'),row('Home screen',plus),ok('Add'),last];
+      case'firefox':return[dot(true,'v',app('Firefox')),row('More',ell,'','Near the middle of the menu.'),row('Add app to Home screen',plus,'','You may need to scroll down.'),ok('Add','If it asks again, tap Add again.'),last];
+      case'edge':return[dot(false,'h',"In the bottom bar."),row('Add to phone',plus,'','You may need to scroll or swipe.'),inst,last];
+      case'opera':return[dot(true,'v','In the top corner.'),row('Add to',plus,'','You may need to scroll down.'),row('Home screen',plus),ok('Add'),last];
+      case'brave':return[dot(false,'v','In a bottom corner, or at the top.'),hs(),inst,last];
+      case'duck':return[dot(true,'v','Next to the web address.'),hs('You may need to scroll down.'),ok('Add'),last];
+      case'chrome':return[dot(true,'v',app('Chrome')),hs('You may need to scroll down. It may say Install app.'),inst,last];
+      default:return[dot(true,'v','Look for three dots or three lines, at the top or bottom.'),hs('Look for Install or Add to phone too. It can hide under More.'),inst,last]}}
   const close=()=>{try{localStorage.setItem(KEY,'1')}catch(e){}if(box)box.remove();box=null};
   function done(){try{localStorage.setItem(KEY,'1')}catch(e){}if(!box)return;
     box.querySelector('h2').textContent='All done!';box.querySelector('p').textContent='From now on, open the game from here:';
     box.querySelector('ol').innerHTML=`<li>${svg(home(),'Home screen with the train icon')}<span>Tap the train on your home screen<small>It can take a few seconds to show up.</small></span></li>`;
-    const g=box.querySelector('.go');if(g)g.remove();box.querySelector('.no').textContent='Close'}
+    box.querySelector('.who').remove();const g=box.querySelector('.go');if(g)g.remove();box.querySelector('.no').textContent='Close'}
   function button(){if(!box||!ask||box.querySelector('.go'))return;const g=document.createElement('button');g.className='go';g.textContent='Add it for me';
     g.onclick=async()=>{const a=ask;ask=null;if(!a)return;g.disabled=true;try{a.prompt();const r=await a.userChoice;if(r.outcome==='accepted')return done()}catch(e){}g.remove()};
     box.querySelector('.end').prepend(g)}
-  function show(){const g=steps(),dev=ipad||(droid&&!/Mobile/.test(U))?'tablet':'phone';
+  function show(){const k=guess(),items=k=>steps(k).map((s,i)=>`<li>${s.p}<span><b>Step ${i+1}</b>${s.t}${s.s?`<small>${s.s}</small>`:''}</span></li>`).join(''),dev=ipad||(droid&&!/Mobile/.test(U))?'tablet':'phone';
     box=document.createElement('div');box.id='hi';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-labelledby','hih');
-    box.innerHTML=`<div class="card"><div class="top"><img src="icon-192.png" alt=""><div><h2 id="hih">Put this game on your ${dev}</h2><p>${g.sub||'It gets its own button and works without internet.'}</p></div></div><div class="mid"><ol>${g.list.map((s,i)=>`<li>${s.p}<span><b>Step ${i+1}</b>${s.t}${s.s?`<small>${s.s}</small>`:''}</span></li>`).join('')}</ol></div><div class="end"><button class="no">Skip, just play</button></div></div>`;
+    box.innerHTML=`<div class="card"><div class="top"><img src="icon-192.png" alt=""><div><h2 id="hih">Put this game on your ${dev}</h2><p>It gets its own button and works without internet.</p></div></div><label class="who">Steps for <select>${Object.keys(NAMES).map(n=>`<option value="${n}"${n===k?' selected':''}>${NAMES[n]}</option>`).join('')}</select></label><div class="mid"><ol>${items(k)}</ol></div><div class="end"><button class="no">Skip, just play</button></div></div>`;
     // keep taps and scrolling on the guide away from the game underneath
     ['pointerdown','pointermove','touchstart','touchmove','wheel','contextmenu'].forEach(n=>box.addEventListener(n,e=>e.stopPropagation(),{passive:true}));
+    box.querySelector('select').onchange=e=>{box.querySelector('ol').innerHTML=items(e.target.value);box.querySelector('.mid').scrollTop=0};
     box.querySelector('.no').onclick=close;document.body.appendChild(box);button()}
   addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;button()});
   addEventListener('appinstalled',done);
