@@ -1291,7 +1291,7 @@ function terrainInfo(x,z){const q0=Math.round((x*_GR.r.x+z*_GR.r.z)/OCT_D),r0=Ma
     const n=octN(x-c.pos.x,z-c.pos.z);
     if(!c.cliff){s=Math.min(s,n-OCT_A);continue}
     if(n<cn){cn=n;cl=c}
-    const w=Math.pow(Math.max(0,1-n/2.7),2);ws+=w;ts+=w*c.terT;if(c.plateau)pw+=w}
+    const w=Math.pow(Math.max(0,1-n/2.7),2);ws+=w;ts+=w*c.terT;if(c.plateau||c.level)pw+=w}
   return{s,top:ws?ts/ws:TOP,pl:ws?pw/ws:0,cell:cl,cn}}
 function terrainH(x,z){const I=terrainInfo(x,z);if(!I.cell)return TOP;
   const pl=I.pl,s=I.s-vnoise(x*0.9,z*0.9)*(0.26+0.1*pl)-vnoise(x*2.6,z*2.6)*0.08;
@@ -1373,9 +1373,12 @@ function computeRiver(){
   const PL=MAP.plateau,tip=MAP.ptip,col0=PL.filter(c=>c.q===tip.q).sort((a,b)=>a.r-b.r),top=col0[col0.length-1];
   const out=mid(tip,6).sub(tip.pos).setY(0).normalize(),side=new V3(-out.z,0,out.x);
   let lip=tip.pos.clone().setY(0);for(let k=0;k<60;k++){const q=lip.clone().addScaledVector(out,0.02);if(terrainH(q.x,q.z)<PLAT_H-0.06)break;lip=q}
-  const start=top.pos.clone().setY(0),plat=[],NP=90;
-  for(let i=0;i<=NP;i++){const t=i/NP,env=Math.pow(Math.sin(Math.PI*Math.min(t*1.15,1)),0.7);
-    const p=start.clone().lerp(lip,t).addScaledVector(side,(0.5*Math.sin(t*6.2+0.6)+0.12*Math.sin(t*13.1+2.2))*env);plat.push(p)}
+  // it flows in from beyond the top edge of the map
+  let far=top;for(const c of cells.values())if(c.q===tip.q&&c.r>far.r)far=c;
+  const len=tip.pos.distanceTo(top.pos),start=lip.clone().addScaledVector(out,-(far.pos.distanceTo(tip.pos)+lip.distanceTo(tip.pos.clone().setY(0))+1.25)),plat=[],full=start.distanceTo(lip),NP=Math.round(90*full/len);
+  for(let i=0;i<=NP;i++){const t=1-(1-i/NP)*full/len,k=Math.min(1,Math.max(0,(0.9-t)/0.35)),env=k*k*(3-2*k);
+    const p=start.clone().lerp(lip,i/NP).addScaledVector(side,(0.5*Math.sin(t*6.2+0.6)+0.12*Math.sin(t*13.1+2.2))*env);
+    if(terrainInfo(p.x,p.z).cell)plat.push(p)}
   let d=0;const so=lip.clone();for(let k=0;k<80;k++){if(terrainH(so.x,so.z)<=TOP+0.02)break;so.addScaledVector(out,0.02);d+=0.02}
   const pc=lip.clone().addScaledVector(out,d+0.62);
   const field=[];let L=0;
@@ -1447,6 +1450,111 @@ function buildChannel(P,HW,onT,skip){
   const wg=new THREE.BufferGeometry();wg.setAttribute('position',new THREE.Float32BufferAttribute(wpos,3));wg.setAttribute('color',new THREE.Float32BufferAttribute(wcol,3));wg.setIndex(widx);
   const wm=new THREE.Mesh(wg,waterMat);wm.receiveShadow=true;wm.renderOrder=1;scene.add(wm);
   RIVW.push({g:wg,base:Float32Array.from(wpos),ph,amp:0.012})}
+/* ---------- the town on the plateau: lanes, houses, a clock tower, a windmill, a square, gardens and sheep ---------- */
+const TOWN={lanes:[],taken:[],sails:[],sheep:[]};
+const _box=(g,w,h,d,mat,x,y,z,ry,rz,rx)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),typeof mat==='number'?M(mat):mat);m.position.set(x,y,z);m.rotation.set(rx||0,ry||0,rz||0);m.castShadow=TIER>0;g.add(m);return m};
+const _rod=(g,r0,r1,h,mat,x,y,z,n)=>{const m=new THREE.Mesh(new THREE.CylinderGeometry(r1,r0,h,n||8),typeof mat==='number'?M(mat):mat);m.position.set(x,y,z);m.castShadow=TIER>0;g.add(m);return m};
+function gableRoof(g,w,d,y,rh,roof,wall,over){      // ridge runs along x
+  const P=[-w/2,0,d/2, -w/2,rh,0, -w/2,0,-d/2,  w/2,0,-d/2, w/2,rh,0, w/2,0,d/2],e=new THREE.BufferGeometry();
+  e.setAttribute('position',new THREE.Float32BufferAttribute(P,3));e.computeVertexNormals();const m=new THREE.Mesh(e,M(wall));m.position.y=y;m.castShadow=TIER>0;g.add(m);
+  const a=Math.atan2(rh,d/2),L=Math.hypot(rh,d/2)+over;
+  [-1,1].forEach(sd=>{const c=Math.cos(a)*L/2,t=Math.sin(a)*L/2;_box(g,w+over*1.6,0.035,L,roof,0,y+rh-t+0.02,sd*c,0,0,sd*a)});
+  _box(g,w+over*1.7,0.035,0.05,roof,0,y+rh+0.03,0)}
+const ROOFS=[0xc0523a,0xa8452f,0x8a5236,0x4f6c94,0x5b6473,0xd07a3c],WALLS=[0xf5ead2,0xeedcb8,0xf7f1e4,0xe9c9a0,0xdfe3e6,0xf0d2c4,0xd9e0cf];
+const win=(g,x,y,z,side,w,h)=>{const t=0.012;_box(g,side?t:w+0.03,h+0.03,side?w+0.03:t,0xfaf6ea,x,y,z);_box(g,side?t*2:w,h,side?w:t*2,winMat,x,y,z)};
+function townHouse(){const g=new THREE.Group(),w=rnd(0.46,0.66),d=rnd(0.4,0.5),two=Math.random()<0.45,h=two?0.5:0.3,wall=pick(WALLS),roof=pick(ROOFS),rh=rnd(0.2,0.28),beam=0x6b4a33;
+  _box(g,w+0.03,0.05,d+0.03,0x9a948a,0,0.0,0);_box(g,w,h,d,wall,0,h/2,0);gableRoof(g,w,d,h,rh,roof,wall,0.07);
+  const door=pick([0x7a4a2c,0x3f6b5a,0x9a3b34,0x3d5f8c]),dx=pick([-1,0,1])*w*0.24;
+  _box(g,0.12,0.19,0.02,door,dx,0.115,d/2+0.006);_box(g,0.17,0.03,0.07,0x9a948a,dx,0.025,d/2+0.04);_box(g,0.18,0.02,0.09,roof,dx,0.235,d/2+0.04,0,0,0.3);
+  for(const x of[-w*0.3,0,w*0.3]){if(Math.abs(x-dx)>0.13)win(g,x,0.17,d/2+0.004,0,0.08,0.09);if(two)win(g,x,0.38,d/2+0.004,0,0.075,0.08);if(Math.abs(x)>0.01){win(g,x,0.17,-d/2-0.004,0,0.08,0.09)}}
+  [-1,1].forEach(sd=>{win(g,sd*(w/2+0.004),0.17,0,1,0.08,0.09);if(two)win(g,sd*(w/2+0.004),0.38,0,1,0.075,0.08)});
+  if(Math.random()<0.5){for(const x of[-w/2,w/2])for(const z of[-d/2,d/2])_box(g,0.03,h,0.03,beam,x,h/2,z);if(two)_box(g,w+0.02,0.03,d+0.02,beam,0,0.275,0)}   // timber frame
+  const cx=pick([-1,1])*w*0.28;_box(g,0.08,0.24,0.08,0x9a6a55,cx,h+rh*0.75,-d*0.14);_box(g,0.1,0.03,0.1,0x7d5545,cx,h+rh*0.75+0.13,-d*0.14);
+  if(Math.random()<0.6)for(const x of[-w*0.38,w*0.38]){const b=new THREE.Mesh(bushGeo(0.05),M(pick([0x4e9a3f,0x5aa845,0x3f8a3a])));b.position.set(x,0.04,d/2+0.08);g.add(b)}
+  return g}
+function clockTower(){const g=new THREE.Group(),st=0xe8dcc4,rf=0x4f6c94;
+  _box(g,0.95,0.42,0.52,st,0.12,0.21,0);{const n=new THREE.Group();gableRoof(n,0.95,0.52,0.42,0.28,rf,st,0.07);n.position.x=0.12;g.add(n)}
+  for(const x of[0.05,0.27,0.49]){win(g,x,0.21,0.264,0,0.08,0.18);win(g,x,0.21,-0.264,0,0.08,0.18)}
+  _box(g,0.36,1.05,0.36,st,-0.42,0.525,0.08);_box(g,0.42,0.05,0.42,0xb9ab90,-0.42,0.74,0.08);_box(g,0.42,0.05,0.42,0xb9ab90,-0.42,1.06,0.08);
+  _box(g,0.14,0.24,0.02,0x7a4a2c,-0.42,0.13,0.266);
+  for(const[x,z,ry]of[[0,0.187,0],[0.187,0,Math.PI/2],[-0.187,0,-Math.PI/2],[0,-0.187,Math.PI]]){const f=new THREE.Group();
+    const c=new THREE.Mesh(new THREE.CylinderGeometry(0.115,0.115,0.02,16),M(0xffffff));c.rotation.x=Math.PI/2;f.add(c);const rim=new THREE.Mesh(new THREE.TorusGeometry(0.115,0.014,5,16),M(0xd9a441));f.add(rim);
+    _box(f,0.016,0.08,0.012,0x2b2b33,0,0.035,0.014);_box(f,0.06,0.016,0.012,0x2b2b33,0.025,0,0.014);f.position.set(-0.42+x,0.9,0.08+z);f.rotation.y=ry;g.add(f)}
+  for(const x of[-1,1])for(const z of[-1,1])_box(g,0.04,0.2,0.04,st,-0.42+x*0.13,1.18,0.08+z*0.13);
+  _rod(g,0.075,0.035,0.11,0xd9a441,-0.42,1.17,0.08,10);
+  const sp=_rod(g,0.27,0.004,0.42,rf,-0.42,1.48,0.08,4);sp.rotation.y=Math.PI/4;const kn=new THREE.Mesh(new THREE.SphereGeometry(0.03,8,6),M(0xd9a441));kn.position.set(-0.42,1.7,0.08);g.add(kn);
+  return g}
+function windmill(){const g=new THREE.Group();
+  _rod(g,0.34,0.34,0.08,0x9a948a,0,0.03,0,8);_rod(g,0.3,0.19,0.85,0xf3ead6,0,0.47,0,8);_rod(g,0.23,0.23,0.04,0x7a4a2c,0,0.9,0,8);_rod(g,0.23,0.03,0.24,0xa8452f,0,1.04,0,8);
+  _box(g,0.13,0.21,0.03,0x7a4a2c,0,0.15,0.275,0,0,-0.12);win(g,0,0.5,0.236,0,0.08,0.1);win(g,0,0.74,0.205,0,0.06,0.08);
+  const hub=new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.035,0.2,8),M(0x5a4030));hub.rotation.x=Math.PI/2;hub.position.set(0,0.95,0.26);g.add(hub);
+  const sl=new THREE.Group();for(let i=0;i<4;i++){const a=new THREE.Group();_box(a,0.028,0.62,0.02,0x5a4030,0,0.31,0);_box(a,0.13,0.44,0.012,0xfaf4e4,0.075,0.38,0);for(let k=0;k<4;k++)_box(a,0.15,0.014,0.02,0x5a4030,0.07,0.19+k*0.125,0);a.rotation.z=i*Math.PI/2;sl.add(a)}
+  sl.position.set(0,0.95,0.37);return{g,sl}}
+function fountain(){const g=new THREE.Group();_rod(g,0.27,0.27,0.11,0xb9b4a8,0,0.055,0,12);_rod(g,0.225,0.225,0.02,0x4d9fd0,0,0.112,0,12);_rod(g,0.05,0.035,0.3,0xb9b4a8,0,0.2,0,8);_rod(g,0.05,0.12,0.05,0xcac5b9,0,0.33,0,10);_rod(g,0.1,0.1,0.012,0x7cc4e8,0,0.358,0,10);
+  for(let i=0;i<6;i++){const a=i/6*6.28;const w=new THREE.Mesh(new THREE.SphereGeometry(0.018,6,5),M(0xbfe6f7));w.position.set(Math.cos(a)*0.15,0.27-0.03*(i%2),Math.sin(a)*0.15);g.add(w)}return g}
+function stall(col){const g=new THREE.Group();_box(g,0.36,0.14,0.17,0x9a6b42,0,0.07,0);for(const x of[-0.17,0.17])for(const z of[-0.09,0.12])_box(g,0.02,0.34,0.02,0x6b4a33,x,0.17,z);
+  for(let i=0;i<6;i++)_box(g,0.07,0.02,0.3,i%2?0xffffff:col,-0.175+i*0.07,0.36,0.02,0,0,0.3);
+  for(let i=0;i<8;i++){const f=new THREE.Mesh(new THREE.BoxGeometry(0.04,0.04,0.04),M(pick([0xe4572e,0xf2b134,0xd62f4b,0xf08a24])));f.position.set(-0.14+(i%4)*0.09,0.16,-0.04+Math.floor(i/4)*0.07);f.rotation.y=rnd(0,1.5);g.add(f)}return g}
+function garden(){const g=new THREE.Group(),w=0.8,d=0.56;_box(g,w,0.03,d,0x7a5a3c,0,0.0,0);
+  for(let i=0;i<4;i++)for(let j=0;j<6;j++){const b=i%2?new THREE.Mesh(bushGeo(0.028),M(0x4e9a3f)):tuft(0.06,0.11,4,0.27,0.5,0.42);b.position.set(-0.32+j*0.128,0.035,-0.19+i*0.126);g.add(b);
+    if(i%2)_box(g,0.03,0.03,0.03,i===1?0xf08a24:0xd62f4b,-0.32+j*0.128,0.07,-0.17+i*0.126,rnd(0,1))}
+  const F=0xf3ead6;for(let i=0;i<=6;i++)for(const z of[-d/2,d/2])if(!(z>0&&i===3))_box(g,0.025,0.13,0.025,F,-w/2+i*w/6,0.065,z);for(let i=1;i<4;i++)for(const x of[-w/2,w/2])_box(g,0.025,0.13,0.025,F,x,0.065,-d/2+i*d/4);
+  _box(g,w,0.02,0.015,F,0,0.09,-d/2);for(const x of[-1,1]){_box(g,w*0.42,0.02,0.015,F,x*w*0.29,0.09,d/2);_box(g,0.015,0.02,d,F,x*w/2,0.09,0)}return g}
+function hay(){const g=new THREE.Group();for(const[x,z,y]of[[0,0,0.1],[0.24,0.05,0.1],[0.12,0.02,0.27]]){const m=_rod(g,0.1,0.1,0.2,0xd9b64e,x,y,z,10);m.rotation.set(Math.PI/2,0,0);}return g}
+function sheep(){const g=new THREE.Group();for(let i=0;i<4;i++){const k=rnd(0.1,0.13),m=new THREE.Mesh(new THREE.BoxGeometry(k,k,k),M(0xfbf8f0));m.position.set((i-1.5)*0.045,0.13+rnd(-0.01,0.015),rnd(-0.02,0.02));m.rotation.set(rnd(0,3),rnd(0,3),0);m.castShadow=TIER>0;g.add(m)}
+  _box(g,0.075,0.07,0.06,0x3a3438,0.135,0.155,0,0,-0.2);for(const x of[-0.06,0.06])for(const z of[-0.035,0.035])_box(g,0.02,0.08,0.02,0x3a3438,x,0.04,z);return g}
+function planTown(){
+  const tip=MAP.ptip,R=_GR.r,U=_GR.u,rows=Math.max(...MAP.plateau.map(c=>c.r))-tip.r;if(rows<4)return;
+  const W=(u,v)=>tip.pos.clone().addScaledVector(R,u).addScaledVector(U,v).setY(0),T=TOWN;
+  const free=(u,v,r)=>{const p=W(u,v);if(waterDist(p.x,p.z)<r+0.1||T.taken.some(t=>Math.hypot(t[0]-p.x,t[1]-p.z)<t[2]+r))return false;
+    let lo=9,hi=-9;for(let i=0;i<8;i++){const a=i/8*6.28,x=p.x+Math.cos(a)*r,z=p.z+Math.sin(a)*r,h=terrainH(x,z);if(terrainInfo(x,z).s<0.75)return false;lo=Math.min(lo,h);hi=Math.max(hi,h)}return hi-lo<0.16};
+  const yawTo=(du,dv)=>{const x=R.x*du+U.x*dv,z=R.z*du+U.z*dv;return Math.atan2(x,z)};
+  const put=(g,u,v,r,yaw,sc,room)=>{const p=W(u,v);let y=9;for(let i=0;i<8;i++){const a=i/8*6.28;y=Math.min(y,terrainH(p.x+Math.cos(a)*r*0.8,p.z+Math.sin(a)*r*0.8))}
+    g.position.set(p.x,y,p.z);g.rotation.y=yaw;g.scale.setScalar(sc||1);cliffStatic.add(g);T.taken.push([p.x,p.z,r]);treeSpots.push([p.x,p.z,r+(room||0.1)]);return p};
+  // the main street crosses the river on a stone bridge; a lane runs north on either bank
+  const v0=Math.min(8.6,rows*OCT_D*0.55),mid0=(()=>{let b=null,bd=1e9;for(const p of MAP.river.plat){const d=p.clone().sub(tip.pos).setY(0),v=Math.abs(d.dot(U)-v0);if(v<bd){bd=v;b=d.dot(R)}}return b})();
+  const lane=(P,w)=>{const Q=[];for(let i=0;i+1<P.length;i++){const n=Math.ceil(Math.hypot(P[i+1][0]-P[i][0],P[i+1][1]-P[i][1])/0.18);for(let k=0;k<n+(i===P.length-2?1:0);k++){const t=k/n,u=P[i][0]+(P[i+1][0]-P[i][0])*t,v=P[i][1]+(P[i+1][1]-P[i][1])*t;Q.push([u+0.07*Math.sin(v*1.7+u),v+0.07*Math.sin(u*1.9+1)])}}
+    const out=[];for(const[u,v]of Q){const p=W(u,v);if(terrainInfo(p.x,p.z).s<0.8||waterDist(p.x,p.z)<0.1){if(out.length>2)T.lanes.push([out.splice(0),w]);out.length=0;continue}out.push(p);T.taken.push([p.x,p.z,w*0.62]);treeSpots.push([p.x,p.z,w*0.5+0.08])}if(out.length>2)T.lanes.push([out,w])};
+  const eU=mid0+2.0,wU=mid0-2.0,vN=Math.min(v0+4.6,rows*OCT_D-0.6),vS=Math.max(v0-3.4,3.6);
+  lane([[mid0-3.4,v0],[mid0-0.3,v0]],0.3);lane([[mid0+0.3,v0],[mid0+3.4,v0]],0.3);lane([[eU,vS],[eU,v0],[eU,vN]],0.26);lane([[wU,vS],[wU,v0],[wU,vN]],0.26);
+  // bridge
+  {const g=new THREE.Group(),p=W(mid0,v0),n=9,L=1.5,y=Math.min(terrainH(...(q=>[q.x,q.z])(W(mid0-0.75,v0))),terrainH(...(q=>[q.x,q.z])(W(mid0+0.75,v0))));
+   for(let i=0;i<n;i++){const t=(i+0.5)/n-0.5,h=0.17*Math.cos(t*Math.PI),a=-0.17*Math.PI*Math.sin(t*Math.PI)/L;_box(g,L/n+0.02,0.06,0.42,i%2?0xb3ab9c:0xa79f90,t*L,h+0.02,0,0,Math.atan(a));
+     for(const z of[-0.2,0.2])_box(g,L/n+0.02,0.12,0.05,i%2?0xc4bcac:0xb9b09f,t*L,h+0.09,z,0,Math.atan(a))}
+   for(const x of[-L/2,L/2])for(const z of[-0.21,0.21]){_box(g,0.09,0.24,0.09,0xa79f90,x,0.1,z);_box(g,0.06,0.07,0.06,winMat,x,0.255,z)}
+   g.position.set(p.x,y,p.z);g.rotation.y=Math.atan2(-R.z,R.x);cliffStatic.add(g);T.bridge=p;T.taken.push([p.x,p.z,0.75]);treeSpots.push([p.x,p.z,0.8])}
+  const spot=(r,us,vs,n)=>{for(let i=0;i<(n||60);i++){const u=mid0+rnd(us[0],us[1])*(Math.random()<0.5&&us[2]?-1:1),v=rnd(vs[0],vs[1]);if(free(u,v,r))return[u,v]}return null};
+  const near=(r,list)=>{for(const[u,v]of list)if(free(u,v,r))return[u,v];return null};
+  // clock tower and square by the bridge, on the side with more room
+  let q=near(0.62,[[mid0+1.15,v0+0.85],[mid0-1.15,v0+0.85],[mid0+1.2,v0+1.0],[mid0-1.2,v0+1.0],[eU+0.95,v0+0.9],[wU-0.95,v0+0.9]])||spot(0.62,[0.9,3],[v0+0.8,v0+3],80);if(q)put(clockTower(),q[0],q[1],0.62,yawTo(0,-1),1,0.05);
+  q=near(0.3,[[mid0-1.15,v0-0.62],[mid0+1.15,v0-0.62],[mid0-1.15,v0+0.62],[mid0+1.15,v0+0.62]]);if(q){put(fountain(),q[0],q[1],0.3,0,1.05);T.lamps=[q]}
+  for(const col of[0xd8432f,0x2f7fc4]){q=near(0.24,[[mid0+1.0,v0-0.5],[mid0+1.45,v0-0.5],[mid0-0.75,v0-0.5],[mid0-1.5,v0-0.5],[eU+0.75,v0-0.5],[wU-0.75,v0-0.5]]);if(q)put(stall(col),q[0],q[1],0.24,yawTo(0,1),1)}
+  // houses line the lanes, facing them
+  const slots=[];for(const U0 of[eU,wU])for(let v=vS+0.3;v<=vN;v+=0.42)for(const sd of[-1,1])slots.push([U0+sd*0.62,v,-sd,0]);
+  for(let u=-3.2;u<=3.2;u+=0.42)for(const sd of[-1,1])slots.push([mid0+u,v0+sd*0.62,0,-sd]);
+  slots.sort(()=>Math.random()-0.5);let n=0;const HN=TIER===0?9:16;T.homes=[];
+  for(const[u,v,du,dv]of slots){if(n>=HN)break;if(!free(u,v,0.36))continue;const p=put(townHouse(),u,v,0.36,yawTo(du,dv)+rnd(-0.08,0.08),rnd(0.98,1.14),0.06);T.homes.push(p);n++}
+  // windmill, gardens, hay and sheep on the green around it
+  q=near(0.42,[[mid0+2.6,vN-0.6],[mid0-2.6,vN-0.6],[mid0+2.4,vS-0.7],[mid0-2.4,vS-0.7]])||spot(0.42,[1,3.2,1],[3,rows*OCT_D-1],120);
+  if(q){const w=windmill(),p=put(w.g,q[0],q[1],0.42,yawTo(0.35,-1),1.15,0.35),sl=new THREE.Group();sl.position.copy(w.g.position);sl.rotation.y=w.g.rotation.y;sl.scale.setScalar(1.15);sl.add(w.sl);mergeMeshes(w.sl,true);scene.add(sl);T.sails.push(w.sl)}
+  for(let i=0;i<3;i++){q=spot(0.46,[0.9,3.2,1],[vS-1,rows*OCT_D]);if(q)put(garden(),q[0],q[1],0.46,yawTo(0,-1),1,0)}
+  for(let i=0;i<2;i++){q=spot(0.28,[0.8,3.2,1],[3,rows*OCT_D]);if(q)put(hay(),q[0],q[1],0.28,rnd(0,6),1,0)}
+  for(let i=0,c=null;i<(TIER===0?3:6);i++){q=c?spot(0.12,[c[0]-mid0-0.7,c[0]-mid0+0.7],[c[1]-0.7,c[1]+0.7]):spot(0.5,[0.8,3,1],[2.6,vS+0.4],90)||spot(0.3,[0.8,3.2,1],[3,rows*OCT_D]);if(!q)continue;if(!c)c=q;put(sheep(),q[0],q[1],0.12,rnd(0,6.28),1.1,0.05)}
+}
+// raised dirt-and-cobble lanes (with thickness, following the ground)
+function buildLanes(){const T=TOWN;if(!T.lanes.length)return;const pos=[],col=[],idx=[],c=new THREE.Color();
+  for(const[P,w]of T.lanes){const s0=pos.length/3;
+    P.forEach((p,i)=>{const a=P[Math.max(0,i-1)],b=P[Math.min(P.length-1,i+1)],t=b.clone().sub(a).setY(0).normalize(),nx=-t.z,nz=t.x;
+      [[-0.5,-0.04],[-0.42,0.035],[0,0.045],[0.42,0.035],[0.5,-0.04]].forEach(([o,h],k)=>{const j=(k===0||k===4)?rnd(-0.02,0.02):0,x=p.x+nx*(o*w+j),z=p.z+nz*(o*w+j);pos.push(x,terrainH(x,z)+h,z);c.setHex(k===0||k===4?0xa98d62:0xcbb083);c.offsetHSL(0,0,rnd(-0.025,0.025));col.push(c.r,c.g,c.b)})});
+    for(let i=0;i<P.length-1;i++)for(let k=0;k<4;k++){const a=s0+i*5+k;idx.push(a,a+1,a+5,a+1,a+6,a+5)}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));g.setIndex(idx);g.computeVertexNormals();
+  if(g.attributes.normal.getY(2)<0){for(let i=0;i<idx.length;i+=3){const t=idx[i];idx[i]=idx[i+1];idx[i+1]=t}g.setIndex(idx);g.computeVertexNormals()}
+  const m=new THREE.Mesh(g,sceneVC);m.receiveShadow=true;scene.add(m);
+  const cob=new THREE.Group();for(const[P,w]of T.lanes)for(const p of P)if(Math.random()<(TIER===0?0.3:0.7)){const a=rnd(0,6.28),d=rnd(0,w*0.36),x=p.x+Math.cos(a)*d,z=p.z+Math.sin(a)*d,k=rnd(0.05,0.08);_box(cob,k,0.02,k*rnd(0.7,1),pick([0xb5a78f,0xa89a84,0xd6c6a6]),x,terrainH(x,z)+0.045,z,rnd(0,3)).castShadow=false}
+  mergeMeshes(cob,true);scene.add(cob);
+  // warm light on the lanes after dark
+  const L=(T.homes||[]).slice(0,TIER===0?3:7);if(T.bridge)L.push(T.bridge);for(const p of L)lightPool(scene,p.x,terrainH(p.x,p.z)+0.09,p.z,1.35);
+}
 function buildPlateau(){
   const PL=MAP.plateau;if(!PL||!PL.length)return;
   const H=PLAT_H,RV=MAP.river,W=0.26,end=RV.lip,pc=RV.pc;
@@ -1506,8 +1614,9 @@ function buildPlateau(){
   PLAT.sound=lip.clone().setY(TOP);
 }
 function updatePlateau(dt){
+  for(const s of TOWN.sails)s.rotation.z-=dt*(0.5+1.6*SEASON.uWind.value);
   const ice=Math.min(1,(wx.snow||0)*1.2),still=1-ice;
-  waterMat.emissive.setRGB(0.45*ice,0.5*ice,0.55*ice);
+  {const gi=ice*(1-0.8*Math.min(1,GLOOM*1.6));waterMat.emissive.setRGB(0.36*gi,0.42*gi,0.48*gi);waterMat.specular.setHex(0x8fb4d8).multiplyScalar(1-0.75*Math.max(NIGHT,ice*0.8))}
   fallMat.uniforms.uT.value=time;fallMat.uniforms.uN.value=GLOOM;fallMat.uniforms.uIce.value=ice;
   // ripple the water: waves run downstream, rings spread across the pond, the waterfall shimmers as it pours
   for(const R of RIVW){const p=R.g.attributes.position.array,b=R.base,n=p.length/3;
@@ -1569,8 +1678,9 @@ function groundAt(cx,cy,y){const o=CAM0.clone().addScaledVector(camR,cx).addScal
     if(c.cliff){c.beach=c.quay=false;c.depth=Math.max(c.depth,0.3)}}
   // all the high ground (the cliffs round the edge and the plateau) is one smooth, continuous landscape
   MAP.shoreSet=new Set(MAP.shore.map(o=>key(o.q,o.r)));
-  for(const c of cells.values())if(c.cliff)c.terT=c.plateau?PLAT_H:1.55+0.42*Math.min(c.depth,2.5)+hash3(c.q,c.r,7)*0.3;
-  computeRiver();
+  for(const c of cells.values())if(c.cliff&&!c.plateau&&c.r>=MAP.ptip.r+3&&Math.abs(c.q-MAP.ptip.q)<=2)c.level=true;      // the river comes in over the top edge at the plateau's height
+  for(const c of cells.values())if(c.cliff)c.terT=c.plateau||c.level?PLAT_H:1.55+0.42*Math.min(c.depth,2.5)+hash3(c.q,c.r,7)*0.3;
+  computeRiver();planTown();
   for(const c of cells.values()){
     if(c.cliff)c.topY=terrainH(c.pos.x,c.pos.z);else{c.topY=TOP;fieldParts.push(c)}
     if(c.water){}else if(!c.cliff||c.plateau||Math.random()<0.55)makeDeco(c);
@@ -1624,9 +1734,10 @@ function groundAt(cx,cy,y){const o=CAM0.clone().addScaledVector(camR,cx).addScal
      const ao=new THREE.Mesh(g,new THREE.MeshBasicMaterial({color:0x1c2a12,map:tex,transparent:true,opacity:0.28,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3}));
      ao.renderOrder=-1;scene.add(ao)}
   }
+  buildLanes();
   // little cottages up on the hills; their windows light up at night
   {const roofCols=[0xb5452f,0x7a4a2c,0x3f5f8a,0x9a3a3a],wallCols=[0xf2e6cc,0xe8d8b8,0xf5efe2];
-   const spots=[...cells.values()].filter(c=>c.cliff&&c.depth!=null&&c.depth>0.2&&c.depth<1.3);
+   const spots=[...cells.values()].filter(c=>c.cliff&&c.depth!=null&&c.depth>0.2&&c.depth<1.3&&!c.level);
    for(let i=0;i<Math.min(spots.length,TIER===0?12:30);i++){
      const c=spots.splice(Math.floor(Math.random()*spots.length),1)[0];
      const hg=new THREE.Group(),w=rnd(0.26,0.34),d=rnd(0.22,0.28),h=0.2;hg.scale.setScalar(1.45);
@@ -4102,7 +4213,7 @@ function thunder(dist){const a=AC;if(!a||a.state!=='running')return;const t=a.cu
   n.connect(lp).connect(g).connect(out);n.start(t);n.stop(t+4.6)}
 // ---- apply it all each frame ----
 let flash=0,boltT=8,wxT=0;
-const _cg=new THREE.Color(),cGrey=new THREE.Color(0xc4c9d2),cWarm=new THREE.Color(0xffd890),cStormBg=new THREE.Color(0x5b6170);
+const cSnowSky=new THREE.Color(0xc4d6ff),_cg=new THREE.Color(),cGrey=new THREE.Color(0xc4c9d2),cWarm=new THREE.Color(0xffd890),cStormBg=new THREE.Color(0x5b6170);
 function updateWeather(dt){
   updateWB();const o=wx=seasonState(),L=1-GLOOM;
   SEASON.uSnow.value=o.snow;SEASON.uAutumn.value=o.autumn;SEASON.uDry.value=o.dry;SEASON.uWet.value=o.wet;
@@ -4115,6 +4226,7 @@ function updateWeather(dt){
   // clouds dim and grey the sun; summer heat warms it
   const cl=o.cloud;
   sun.intensity*=1-0.62*cl;hemi.intensity*=1-0.12*cl;
+  {const sn=(o.snow||0)*L;hemi.intensity*=1-0.46*sn;sun.intensity*=1-0.16*sn;hemi.color.lerp(cSnowSky,0.5*sn)}     // snow is bright: turn the light down so it doesn't wash everything out
   sun.color.lerp(cGrey,cl*0.7).lerp(cWarm,o.warm*0.2*L);hemi.color.lerp(cGrey,cl*0.5);
   renderer.getClearColor(_cg);_cg.lerp(cStormBg.clone().multiplyScalar(0.35+0.65*L),cl*0.6);
   // lightning
