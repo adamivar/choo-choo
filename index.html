@@ -1003,15 +1003,23 @@ const IDENT=new THREE.Matrix4(),_m4=new THREE.Matrix4();
 const SEASON={uCloudSh:{value:0},uCloudOff:{value:new THREE.Vector2()},uSnow:{value:0},uAutumn:{value:0},uDry:{value:0},uWet:{value:0},uWind:{value:0},uTime:{value:0},
   uLeaf:{value:1},uBloom:{value:0},uFresh:{value:0},uLeafAut:{value:0}};
 // wind sway for grass, shrubs and tree tops: only green parts move, more the higher they are above the ground
+// One wind for everything: it always blows the same way (the way the rain, leaves and clouds go). Gusts roll across
+// the land as waves, so neighbours lean together, and nothing ever swings back against the wind.
+const WIND_X=0.872,WIND_Z=0.49;
+function windLean(x,z,w){const d=x*WIND_X+z*WIND_Z,c=z*WIND_X-x*WIND_Z,g=0.5+0.5*Math.sin(d*0.55-time*1.3+0.7*Math.sin(c*0.3)),f=Math.sin(d*1.7-time*3.1+c*0.4);
+  return 0.02+0.025*g+0.008*f+w*(0.05+0.13*g+0.03*f)}
+const WIND_GLSL=`float windLean(vec2 p,float w,float t){float d=dot(p,vec2(0.872,0.49)),c=p.y*0.872-p.x*0.49;
+  float g=0.5+0.5*sin(d*0.55-t*1.3+0.7*sin(c*0.3)),f=sin(d*1.7-t*3.1+c*0.4);return 0.02+0.025*g+0.008*f+w*(0.05+0.13*g+0.03*f);}`;
 const SWAY_GLSL=`{float gr=clamp((color.g-max(color.r,color.b))*5.0,0.0,1.0);
+  #ifdef FLEX
+  gr=flex;
+  #endif
   vec4 wq=modelMatrix*vec4(transformed,1.0);float ht=clamp(wq.y-uGround,0.0,uCap);
-  float sw=sin(uTime*2.4+wq.x*1.9+wq.z*1.3)*0.6+sin(uTime*4.1+wq.x*3.1+wq.z*0.7)*0.4;
-  float gust=0.55+0.45*sin(uTime*0.6+wq.x*0.25+wq.z*0.15);
-  transformed.x+=gr*ht*(uWind*(0.16*gust+0.09*sw)+0.015*sw);transformed.z+=gr*ht*(uWind*0.07*sw+0.006*sw);}`;
+  float ln=gr*ht*windLean(wq.xz,uWind,uTime);transformed.x+=ln*0.872;transformed.z+=ln*0.49;}`;
 function seasonize(m,sway){
   m.onBeforeCompile=sh=>{Object.assign(sh.uniforms,SEASON);
     if(sway){sh.uniforms.uGround={value:sway.ground};sh.uniforms.uCap={value:sway.cap};
-      sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nuniform float uWind,uTime,uGround,uCap;').replace('#include <begin_vertex>','#include <begin_vertex>\n'+SWAY_GLSL)}
+      sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nuniform float uWind,uTime,uGround,uCap;\n'+(sway.flex?'#define FLEX\nattribute float flex;\n':'')+WIND_GLSL).replace('#include <begin_vertex>','#include <begin_vertex>\n'+SWAY_GLSL)}
     sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nvarying float vUpW;varying vec3 vWP;')
       .replace('#include <project_vertex>','#include <project_vertex>\nvWP=(modelMatrix*vec4(transformed,1.0)).xyz;vUpW=normalize(mat3(modelMatrix)*objectNormal).y;');
     sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying float vUpW;varying vec3 vWP;uniform float uSnow,uAutumn,uDry,uWet,uCloudSh;uniform vec2 uCloudOff;\nfloat snh(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}\nfloat snz(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(snh(i),snh(i+vec2(1,0)),f.x),mix(snh(i+vec2(0,1)),snh(i+vec2(1,1)),f.x),f.y);}')
@@ -1037,7 +1045,7 @@ function seasonize(m,sway){
        col=mix(col,vec3(0.94,0.96,1.0),sn);
        diffuseColor.rgb=col;}`);
   };
-  m.customProgramCacheKey=()=>'season'+(sway?'s'+sway.cap:'');return m}
+  m.customProgramCacheKey=()=>'season'+(sway?'s'+sway.cap+(sway.flex?'f':''):'');return m}
 const sceneVC=seasonize(new THREE.MeshLambertMaterial({vertexColors:true})),sceneVCDS=seasonize(new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}));
 let SWAY_FIELD=null,SWAY_CLIFF=null;
 // the ground: seasonal grass, plus a beach and a quay painted along the coast (smooth sand line, straight quay edges),
@@ -1074,14 +1082,14 @@ const terMat=riverCut(seasonize(new THREE.MeshLambertMaterial({vertexColors:true
 // Leaves shrink away in late autumn and grow back in spring, all in the shader; each tree has its own timing.
 const canopyMat=new THREE.MeshLambertMaterial({vertexColors:true});
 canopyMat.onBeforeCompile=sh=>{Object.assign(sh.uniforms,SEASON);
-  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 cen;attribute float seed;attribute float kind;uniform float uLeaf,uBloom,uFresh,uLeafAut,uSnow,uWind,uTime;')
+  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 cen;attribute float seed;attribute float kind;uniform float uLeaf,uBloom,uFresh,uLeafAut,uSnow,uWind,uTime;\n'+WIND_GLSL)
    .replace('#include <begin_vertex>',`#include <begin_vertex>
      float lv=clamp(uLeaf*1.5-seed*0.5,0.0,1.0);lv=lv*lv*(3.0-2.0*lv);
      transformed=cen+(transformed-cen)*lv;
      vec4 wc=modelMatrix*vec4(cen,1.0);
-     float sw=sin(uTime*2.2+wc.x*1.3+wc.z*0.9)*0.6+sin(uTime*3.7+seed*6.0)*0.4,gust=0.55+0.45*sin(uTime*0.6+wc.x*0.25+wc.z*0.15);
      float hf=0.6+(transformed.y-cen.y)*1.5;
-     transformed.x+=hf*(uWind*(0.09*gust+0.05*sw)+0.008*sw);transformed.z+=hf*uWind*0.04*sw;`)
+     vec3 wd=normalize(vec3(0.872,0.0,0.49)*mat3(modelMatrix));wd.y=0.0;      // the tree may be turned any way: this is the wind as the tree sees it
+     transformed+=wd*hf*0.55*windLean(wc.xz,uWind,uTime);`)
    .replace('#include <color_vertex>',`#include <color_vertex>
      {float au=clamp(uLeafAut*1.4-seed*0.4,0.0,1.0);
       vec3 summer=kind<0.5?vec3(0.26,0.56,0.2):kind<1.5?vec3(0.3,0.62,0.22):kind<2.5?vec3(0.4,0.66,0.26):vec3(0.3,0.6,0.26);
@@ -1124,7 +1132,7 @@ function tuft(h0,h1,n,hue,sat,lum){const P=[],C=[];
     const c=hsl(hue+rnd(-0.02,0.02),sat*rnd(0.9,1.1),lum*rnd(0.85,1.15)),tip=[bx+x*lean,h,bz+z*lean],b=[0,1,2].map(k=>{const t=a+k*2.094;return[bx+Math.cos(t)*w,0,bz+Math.sin(t)*w]});
     for(let k=0;k<3;k++){const u=b[(k+1)%3],v=b[k];P.push(...u,...v,...tip);C.push(c.r*0.8,c.g*0.8,c.b*0.8,c.r*0.8,c.g*0.8,c.b*0.8,c.r*1.12,c.g*1.12,c.b*1.12)}}
   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();
-  return new THREE.Mesh(g,sceneVC)}
+  const bend=new THREE.Mesh(g,sceneVC);bend.userData.flex=1;return bend}
 // flowers: a bending stem, a leaf or two and a head of petals. Every one is grown from chance within its kind.
 const FLOWERS={daisy:[0xffffff,0xfff4d6,0xffc2dc],poppy:[0xf0442e,0xff6a3d,0xf2385a],tulip:[0xff5fa2,0xffd23e,0xe8413c,0xb06ae8],bell:[0x8a6cf0,0x6f86f5,0xc07af0],sunny:[0xffd21f,0xffb71f]};
 function flower(kind,colour){const P=[],C=[],col=new THREE.Color(colour).offsetHSL(rnd(-0.015,0.015),0,rnd(-0.04,0.03));
@@ -1151,7 +1159,7 @@ function flower(kind,colour){const P=[],C=[],col=new THREE.Color(colour).offsetH
   else{const n=kind==='poppy'?ri(4,5):kind==='sunny'?ri(8,10):ri(6,8),len=(kind==='poppy'?0.066:kind==='sunny'?0.088:0.07)*big,wid=kind==='poppy'?len*0.52:len*3.1/n*0.72,a0=rnd(0,6.28);
     for(let i=0;i<n;i++)blade(top,q,a0+i*6.2832/n+rnd(-0.06,0.06),len*rnd(0.92,1.08),wid,kind==='poppy'?0.026:rnd(0,0.012),0.008,col,kind==='poppy'?0.72:0.9,1.05);
     bead(top.clone().add(V(0,0.004,0).applyQuaternion(q)),kind==='sunny'?0.034*big:0.022*big,0.018,new THREE.Color(kind==='sunny'?0x6b3f1d:kind==='poppy'?0x2b2320:0xffc21a))}
-  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();return new THREE.Mesh(g,sceneVC)}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();const bend=new THREE.Mesh(g,sceneVC);bend.userData.flex=1;return bend}
 // the leaves: 2 to 4 cubes, each at its own size and tilt, one at the end of every limb
 function canopyGeo(kind,seed,cubes){
   const P=[],N=[],CE=[],C=[],tr=rnd(0.86,1.14),tg=rnd(0.93,1.07),tb=rnd(0.85,1.15);
@@ -1209,7 +1217,7 @@ function addTree(g,c,sway,want){
   tr.position.set(x,0,z);tr.scale.set(s*rnd(0.95,1.05),s*rnd(0.9,1.12),s*rnd(0.95,1.05));tr.rotation.y=rnd(0,6.28);
   treeSpots.push([c.pos.x+x,c.pos.z+z,wide*0.8]);
   const sh=new THREE.Mesh(poolGeo,treeShadowMat);sh.userData.keep=true;sh.scale.set(wide*2.1,1,wide*2.1);sh.position.y=0.012;sh.renderOrder=1;if(!c.cliff)tr.add(sh);
-  if(sway){tr.userData.keep=true;swayers.push({o:tr,ph:rnd(0,6.28),amp:rnd(0.02,0.05)})}
+  if(sway){tr.userData.keep=true;tr.rotation.order='XZY';swayers.push({o:tr,x:c.pos.x+x,z:c.pos.z+z,k:rnd(0.55,0.95)})}
   g.add(tr)}
 // real stone colours only: greys, with a few warm grey-browns
 const rockCol=()=>new THREE.Color(pick([0x8e9194,0x9a9c9e,0x7f8285,0xa3a4a2,0x8c8980,0x98948a])).offsetHSL(0,0,rnd(-0.04,0.04));
@@ -1760,11 +1768,11 @@ function groundAt(cx,cy,y){const o=CAM0.clone().addScaledVector(camR,cx).addScal
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(catArr(P),3));g.setAttribute('normal',new THREE.BufferAttribute(catArr(N),3));
    g.setAttribute('color',new THREE.BufferAttribute(catArr(C),3));rubbleMesh=new THREE.Mesh(g,SWAY_CLIFF.s);rubbleMesh.castShadow=TIER>0;scene.add(rubbleMesh)}
   // grass tufts, flowers and pebbles in the meadow: one mesh, with each tile's slice remembered so it can be cleared
-  {const P=[],N=[],C=[];let v=0;
+  {const P=[],N=[],C=[],F=[];let v=0;
    for(const[c,st]of fieldStatic){st.updateMatrixWorld(true);const s0=v;
-     st.traverse(o=>{if(o.isMesh){const a=meshArrays(o,IDENT);P.push(a.p);N.push(a.n);C.push(a.c);v+=a.p.length/3}});c.decoRange=[s0,v-s0]}
+     st.traverse(o=>{if(o.isMesh){const a=meshArrays(o,IDENT);P.push(a.p);N.push(a.n);C.push(a.c);F.push(new Float32Array(a.p.length/3).fill(o.userData.flex?1:0));v+=a.p.length/3}});c.decoRange=[s0,v-s0]}
    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(catArr(P),3));g.setAttribute('normal',new THREE.BufferAttribute(catArr(N),3));
-   g.setAttribute('color',new THREE.BufferAttribute(catArr(C),3));fieldDeco=new THREE.Mesh(g,SWAY_FIELD);fieldDeco.receiveShadow=true;fieldDeco.castShadow=TIER===2;scene.add(fieldDeco)}
+   g.setAttribute('color',new THREE.BufferAttribute(catArr(C),3));g.setAttribute('flex',new THREE.BufferAttribute(catArr(F),1));fieldDeco=new THREE.Mesh(g,seasonize(new THREE.MeshLambertMaterial({vertexColors:true}),{ground:TOP,cap:1.0,flex:true}));fieldDeco.receiveShadow=true;fieldDeco.castShadow=TIER===2;scene.add(fieldDeco)}
   sun.shadow.mapSize.set(TIER===2?2048:1024,TIER===2?2048:1024);
 }
 function nb(c,e){const d=DIRS[e];return cells.get(key(c.q+d[0],c.r+d[1]))}
@@ -2112,7 +2120,7 @@ function launchFlock(){
 }
 function updateCritters(dt){
   const wnd=(typeof wx!=='undefined'&&wx.wind)||0;
-  for(const s of swayers){const g=0.55+0.45*Math.sin(time*0.6+s.ph*0.3),r=Math.sin(time*(1.6+wnd*1.4)+s.ph)*s.amp*(1+wnd*2.5);s.o.rotation.z=r-wnd*0.12*g;s.o.rotation.x=r*0.5+wnd*0.05*g}
+  for(const s of swayers){const a=windLean(s.x,s.z,SEASON.uWind.value)*s.k;s.o.rotation.z=-a*WIND_X;s.o.rotation.x=a*WIND_Z}
   for(const b of butterflies){
     b.retarget-=dt;
     if(b.retarget<0){b.retarget=rnd(1.5,4);const c=nearViewCell();b.tx=c.pos.x+rnd(-0.5,0.5);b.tz=c.pos.z+rnd(-0.5,0.5);
@@ -4231,7 +4239,7 @@ function updateWeather(dt){
   updateWB();const o=wx=seasonState(),L=1-GLOOM;
   SEASON.uSnow.value=o.snow;SEASON.uAutumn.value=o.autumn;SEASON.uDry.value=o.dry;SEASON.uWet.value=o.wet;
   SEASON.uWind.value+=(o.wind-SEASON.uWind.value)*Math.min(1,dt);SEASON.uTime.value=time;
-  {const v=dt*(0.05+0.12*SEASON.uWind.value);SEASON.uCloudOff.value.x+=v;SEASON.uCloudOff.value.y+=v*0.6;
+  {const v=dt*(0.05+0.12*SEASON.uWind.value);SEASON.uCloudOff.value.x-=v;SEASON.uCloudOff.value.y-=v*0.56;
    const cl=o.cloud;SEASON.uCloudSh.value=(0.1+0.2*Math.min(1,cl*2)*(1-cl*0.7))*(1-NIGHT)*(1-(o.snow||0)*0.5)}
   SEASON.uLeaf.value=o.leaf;SEASON.uBloom.value=o.bloom;SEASON.uFresh.value=o.fresh;SEASON.uLeafAut.value=o.leafAut;
   treeShadowMat.opacity=0.08+0.24*o.leaf;
@@ -4353,7 +4361,7 @@ renderer.setAnimationLoop(()=>{
   bumpTrains();clickBudget=Math.min(10,clickBudget+dt*20);
   spawnTick-=dt;if(spawnTick<0){spawnTick=0.5;if(time>quietUntil)checkSpawns()}
   for(let i=puffs.length-1;i>=0;i--){const p=puffs[i];p.t+=dt;const k=p.t/p.life;
-    p.m.position.y+=dt*0.6;p.m.position.x+=p.vx*dt;p.m.position.z+=p.vz*dt;
+    p.m.position.y+=dt*0.6;p.m.position.x+=(p.vx+WIND_X*(0.08+0.7*SEASON.uWind.value))*dt;p.m.position.z+=(p.vz+WIND_Z*(0.08+0.7*SEASON.uWind.value))*dt;
     const s=p.s0*(1+p.t*p.g);p.m.scale.set(s,s,s);p.m.material.opacity=0.9*(1-k);
     if(k>=1){scene.remove(p.m);p.m.material.dispose();puffs.splice(i,1)}}
   updateFx();draw();
