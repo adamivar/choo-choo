@@ -1251,6 +1251,7 @@ function mergeMeshes(root,scenery){
 }
 
 /* ---------- board: grassy valley, rocky cliffs at the screen edge ---------- */
+let rubbleMesh=null;
 const cells=new Map(),tiles=[],fieldParts=[],rockCells=[],faceCell=[],fieldStatic=[],cliffStatic=new THREE.Group(),rockGroup=new THREE.Group();
 let fieldDeco=null;
 const greens=[0x8ad46a,0x7ccb5e,0x95dc74,0x84cf66];
@@ -1611,7 +1612,7 @@ function groundAt(cx,cy,y){const o=CAM0.clone().addScaledVector(camR,cx).addScal
          let mesh;
          if(Math.random()<0.55){const r=rnd(0.05,0.15);mesh=new THREE.Mesh(rockGeo(r),M(pick(rockCols)));mesh.position.set(p.x,TOP+r*0.35,p.z);mesh.rotation.set(rnd(0,3),rnd(0,3),0)}
          else{const r=rnd(0.08,0.16);mesh=new THREE.Mesh(bushGeo(r),M(pick(shrubCols)));mesh.scale.set(1,0.75,1);mesh.position.set(p.x,TOP+r*0.55,p.z)}
-         mesh.castShadow=TIER>0;cliffStatic.add(mesh);
+         mesh.updateMatrixWorld(true);(c.rubble||(c.rubble=[])).push({mesh,x:p.x,z:p.z,r:0.17});
        }
      }}
    if(vi){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('uv',new THREE.Float32BufferAttribute(U,2));g.setIndex(I);g.computeVertexNormals();
@@ -1642,6 +1643,11 @@ function groundAt(cx,cy,y){const o=CAM0.clone().addScaledVector(camR,cx).addScal
   SWAY_FIELD=seasonize(new THREE.MeshLambertMaterial({vertexColors:true}),{ground:TOP,cap:1.0});
   SWAY_CLIFF={s:seasonize(new THREE.MeshLambertMaterial({vertexColors:true}),{ground:-99,cap:0.3}),ds:seasonize(new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide}),{ground:-99,cap:0.3})};
   mergeMeshes(cliffStatic,SWAY_CLIFF);cliffStatic.children.forEach(m=>{m.castShadow=TIER>0});scene.add(cliffStatic);
+  // stones and bushes at the foot of the cliffs: one mesh too, and each one can be cleared when track comes close
+  {const P=[],N=[],C=[];let v=0;
+   for(const c of cells.values())for(const b of c.rubble||[]){const a=meshArrays(b.mesh,IDENT);P.push(a.p);N.push(a.n);C.push(a.c);b.v0=v;b.n=a.p.length/3;v+=b.n;b.mesh.geometry.dispose();b.mesh=null}
+   const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(catArr(P),3));g.setAttribute('normal',new THREE.BufferAttribute(catArr(N),3));
+   g.setAttribute('color',new THREE.BufferAttribute(catArr(C),3));rubbleMesh=new THREE.Mesh(g,SWAY_CLIFF.s);rubbleMesh.castShadow=TIER>0;scene.add(rubbleMesh)}
   // grass tufts, flowers and pebbles in the meadow: one mesh, with each tile's slice remembered so it can be cleared
   {const P=[],N=[],C=[];let v=0;
    for(const[c,st]of fieldStatic){st.updateMatrixWorld(true);const s0=v;
@@ -2626,7 +2632,7 @@ const PORTAL_STYLES=[
   p=>{p.add(new THREE.Mesh(portalGeo,archMat));
     const f=new THREE.Mesh(PD.conc||(PD.conc=facadeGeo(0.58,1.05,0.1)),M(0xb9bdc2));f.castShadow=true;p.add(f);
     partAt(p,sharedBox(1.3,0.08,0.5),0xa6abb2,0,1.1,0.16,0,0,-0.28);
-    [-1,1].forEach(sd=>{partAt(p,sharedBox(0.42,0.3,0.07),0xaeb3b9,sd*0.72,0.15,-0.06,sd*0.95);
+    [-1,1].forEach(sd=>{partAt(p,sharedBox(0.42,0.3,0.07),0xaeb3b9,sd*0.72,0.15,-0.06,sd*0.95).userData={keep:true,lump:0.24};
       for(let i=0;i<4;i++)partAt(p,sharedBox(0.06,0.06,0.02),i%2?0x222222:0xffc21a,sd*0.395,0.04+0.07*i,0.045)});   // hazard stripes on the jambs
     partAt(p,sharedBox(0.22,0.05,0.07),0x5a5e66,0,1.0,0.07);partAt(p,sharedBox(0.18,0.025,0.05),lampMat,0,0.97,0.07);   // floodlight over the mouth
     return{lanterns:[]}},
@@ -2639,11 +2645,11 @@ function addPortal(c,g,e){
   // a lump of rock behind every portal so it always looks set into the cliff, even where the cliff is low
   const rk='rock'+c.k+'_'+e;
   if(!PD[rk]){const rg=makeRockGeo(1.25);rg.translate(0,0.625,0);rg.scale(1.0,0.78,0.75);rg.userData.shared=true;PD[rk]=rg}
-  const mound=new THREE.Mesh(PD[rk],rockMat);mound.position.set(0,-0.02,-1.05);mound.castShadow=true;mound.receiveShadow=true;p.add(mound);
+  const mound=new THREE.Mesh(PD[rk],rockMat);mound.userData={keep:true,lump:0.98,mouth:p.position};mound.position.set(0,-0.02,-1.05);mound.castShadow=true;mound.receiveShadow=true;p.add(mound);
   // rocky shoulders either side bury the edges of the portal front
   [-1,1].forEach(sd=>{const k2=rk+'s'+sd;
     if(!PD[k2]){const rg=makeRockGeo(0.75);rg.translate(0,0.375,0);rg.scale(0.36,1,0.42);rg.userData.shared=true;PD[k2]=rg}
-    const sh=new THREE.Mesh(PD[k2],rockMat);sh.position.set(sd*0.84,-0.02,-0.3);sh.castShadow=true;sh.receiveShadow=true;p.add(sh)});
+    const sh=new THREE.Mesh(PD[k2],rockMat);sh.userData={keep:true,lump:0.31};sh.position.set(sd*0.84,-0.02,-0.3);sh.castShadow=true;sh.receiveShadow=true;p.add(sh)});
   const look=PORTAL_STYLES[window.__portal!=null?window.__portal:portalStyle(c,e)](p);
   const inner=new THREE.Group();inner.userData.keep=true;
   const add=(geo,mat,order,x,y,z,rx)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);if(rx)m.rotation.x=rx;m.renderOrder=order;inner.add(m);return m};
@@ -2696,10 +2702,13 @@ function addLever(c,g,cs){
   for(const e of cs)for(let i=0;i<=6;i++)tp.push(c.pos.clone().lerp(mid(c,e),i/6));
   for(let e=0;e<NDIR;e++){const n=nb(c,e);if(!n||!n.conns||!n.conns.size)continue;
     for(const f of n.conns)for(let i=0;i<=6;i++)tp.push(n.pos.clone().lerp(mid(n,f),i/6))}
+  for(let e=0;e<NDIR;e++){const n=nb(c,e);if(n&&n.cliff)for(const f of n.conns){const m=portalPos(n,f),t=m.clone().sub(n.pos).setY(0).normalize();
+    for(const sd of[-0.84,-0.5,0.5,0.84])tp.push(new V3(m.x-t.x*0.15-t.z*sd,TOP,m.z-t.z*0.15+t.x*sd))}}
   let bx=c.pos.x,bz=c.pos.z,bd=-1;
   for(let k=0;k<24;k++)for(const r of[0.5,0.62,0.74]){const a=k/24*Math.PI*2,x=c.pos.x+Math.cos(a)*r,z=c.pos.z+Math.sin(a)*r;
     // the lever leans sideways on screen, so check a little either side too
     let d=1e9;for(const p of tp)for(const o of[-0.18,0,0.18]){const px=x-o*0.5,pz=z-o*0.86;d=Math.min(d,(p.x-px)**2+(p.z-pz)**2)}
+    if(terrainH(x,z)>TOP+0.05)d*=0.05;
     if(d>bd+1e-4){bd=d;bx=x;bz=z}}
   const lv=new THREE.Group();lv.userData.keep=true;lv.position.set(bx,TOP,bz);
   lv.rotation.y=Math.atan2(12,-7);                       // swing plane faces the camera, so you can see it lean
@@ -2714,6 +2723,28 @@ function addLever(c,g,cs){
   if(from!==target)tween(0.3,k=>{arm.rotation.z=from+(target-from)*(1-Math.pow(1-k,3))});
   g.add(lv);c.lamp=lv;
 }
+// points along every bit of track in a tile
+function trackPts(c){const P=[],cs=[...c.conns];
+  if(c.cliff){return P}
+  for(const[a,b]of pairsFor(c))for(let i=0;i<=8;i++)P.push(qPt(mid(c,a),c.pos,mid(c,b),i/8));
+  for(const e of cs)if(cs.length===1||!pairsFor(c).some(p=>p.includes(e)))for(let i=0;i<=4;i++)P.push(mid(c,e).lerp(stopPt(c,e),i/4));
+  return P}
+const TRAIN_W=0.38;     // half a train, plus a little air
+// stones and bushes in the way of the track (in this tile and the ones around it) go
+function clearRubble(c){const P=trackPts(c);if(!P.length||!rubbleMesh)return;const pos=rubbleMesh.geometry.attributes.position;
+  for(let e=-1;e<NDIR;e++){const n=e<0?c:nb(c,e);if(!n||!n.rubble)continue;
+    n.rubble=n.rubble.filter(b=>{if(!P.some(p=>Math.hypot(p.x-b.x,p.z-b.z)<b.r+TRAIN_W))return true;
+      for(let i=b.v0;i<b.v0+b.n;i++)pos.setXYZ(i,b.x,-2,b.z);pos.needsUpdate=true;return false})}}
+// the big rocks beside and behind each tunnel mouth shrink, or go, where a track passes by
+let rocksDirty=false;const _rk=new V3();
+function fitPortalRocks(){rocksDirty=false;
+  for(const c of cells.values()){if(!c.cliff||!c.conns.size||!c.trackGroup)continue;
+    const P=[];for(let x=-2;x<=2;x++)for(let y=-2;y<=2;y++){const n=cells.get(key(c.q+x,c.r+y));if(n&&!n.cliff&&n.conns.size)P.push(...trackPts(n))}
+    c.trackGroup.updateMatrixWorld(true);
+    c.trackGroup.traverse(o=>{const L=o.userData.lump;if(!L)return;_rk.setFromMatrixPosition(o.matrixWorld);let d=9;const m=o.userData.mouth;
+      for(const p of P){if(m&&Math.hypot(p.x-m.x,p.z-m.z)<0.75)continue;d=Math.min(d,Math.hypot(p.x-_rk.x,p.z-_rk.z))}
+      const k=Math.min(1,(d-TRAIN_W)/L);o.visible=k>0.4;o.scale.setScalar(Math.max(0.4,k))})}
+  dirtyShadows()}
 function rebuildTrack(c){
   if(c.trackGroup){scene.remove(c.trackGroup);c.geos.forEach(g=>g.dispose());c.geos=[]}
   (c.mats||[]).forEach(m=>m.dispose());c.mats=[];c.portalFx=[];
@@ -2748,6 +2779,7 @@ function rebuildTrack(c){
     for(const e of cs)if(!used.has(e))addCurve(c,g,mid(c,e),null,stopPt(c,e),true,u=>segHeight(c,e,null,u));   // stub with a bumper
     if(isSw)addLever(c,g,cs);
   }
+  if(!c.cliff)clearRubble(c);rocksDirty=true;
   const merged=mergeMeshes(g,true);c.geos=c.geos.filter(x=>!x.userData.gone).concat(merged);
   g.position.y=c.dropY||0;
   scene.add(g);dirtyShadows(40);
@@ -2794,7 +2826,9 @@ function wetPortal(c,e){const R=MAP.river;if(!R)return false;const k=c.k+'_'+e;i
 function gentle(c,e){
   if(c.cliff){if(c.conns.has(e))return true;if(c.conns.size||wetPortal(c,e))return false;   // one tunnel per rock tile, never in the water…
     const P=portalPos(c,e);                                                     // …and never right next to another tunnel mouth
-    for(const o of cells.values())if(o!==c&&o.cliff&&o.conns.size&&o.pos.distanceTo(c.pos)<4.5)for(const f of o.conns)if(portalPos(o,f).distanceTo(P)<1.25)return false;
+    for(const o of cells.values())if(o!==c&&o.cliff&&o.conns.size&&o.pos.distanceTo(c.pos)<4.5)for(const f of o.conns){const Q=portalPos(o,f),gap=Q.distanceTo(P);
+      if(gap<1.25)return false;
+      if(gap<1.58){const u=P.clone().sub(c.pos).setY(0).normalize(),v=Q.sub(o.pos).setY(0).normalize();if(u.dot(v)>-0.95)return false}}   // only two mouths looking straight at each other may be this close
     return true}
   const cs=[...c.conns,e];if(cs.length<2)return true;
   // a fresh tile needs a proper gentle route; a tile that already has a line through it may take a crossing line
@@ -4186,7 +4220,7 @@ renderer.setAnimationLoop(()=>{
   const now=performance.now();const dt=Math.min(0.05,(now-last)/1000);last=now;time+=dt;
   for(let i=tweens.length-1;i>=0;i--){const tw=tweens[i];tw.t+=dt;const k=Math.min(1,tw.t/tw.d);tw.f(k);if(k>=1){tweens.splice(i,1);tw.done&&tw.done()}}
   for(const tr of trains.slice())updateTrain(tr,dt);
-  updateView(dt);updateCritters(dt);updateDayNight(dt);updateWeather(dt);updatePlateau(dt);updateHarbor(dt);updateFlies(dt);watchFps(dt);updateShake();
+  updateView(dt);updateCritters(dt);updateDayNight(dt);updateWeather(dt);updatePlateau(dt);updateHarbor(dt);updateFlies(dt);if(rocksDirty)fitPortalRocks();watchFps(dt);updateShake();
   if(shadowDirty>0){shadowDirty--;if(shadowDirty%10===0)renderer.shadowMap.needsUpdate=true}
   birdT-=dt;if(birdT<0){birdT=rnd(3,9);const quiet=(wx.rain||0)>0.3||(wx.snowF||0)>0.3;if(quiet){}else if(NIGHT<0.5)birdSong();else if((wx.snow||0)<0.3&&wx.day!==6&&wx.day!==7){crickets();birdT=rnd(1.5,4)}}
   flockT-=dt;if(flockT<0){flockT=rnd(14,28);if(NIGHT<0.3&&(wx.rain||0)<0.4&&(wx.snowF||0)<0.4)launchFlock()}
