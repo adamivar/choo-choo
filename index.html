@@ -1088,7 +1088,7 @@ canopyMat.onBeforeCompile=sh=>{Object.assign(sh.uniforms,SEASON);
       vec3 spring=kind<2.5?summer*vec3(1.25,1.12,1.0)+vec3(0.06,0.06,0.0):vec3(0.4,0.7,0.3);
       vec3 fall=kind<0.5?vec3(0.68,0.4,0.13):kind<1.5?vec3(0.86,0.2,0.1):kind<2.5?vec3(0.96,0.78,0.18):vec3(0.86,0.38,0.2);
       vec3 c=mix(summer,spring,uFresh);
-      if(kind>2.5)c=mix(c,vec3(0.98,0.42,0.62),uBloom*(0.7+0.3*seed));
+      if(kind>2.5)c=mix(c,vec3(1.0,0.5,0.74),smoothstep(0.1+0.15*seed,0.4+0.15*seed,uBloom));
       c=mix(c,fall,au);
       float up=clamp(normal.y,0.0,1.0);c=mix(c,vec3(0.95,0.97,1.0),uSnow*up*0.9);
       vColor.rgb=c*color;}`);
@@ -1146,8 +1146,8 @@ canopyDepth.onBeforeCompile=sh=>{sh.uniforms.uLeaf=SEASON.uLeaf;
 function growLeafy(tr,sway){
   const kind=Math.random()<0.15?3:ri(0,2),seed=Math.random();
   // each kind only sets a rough habit (tall and slim, low and wide...); the rest is chance
-  const H=[[0.34,0.5],[0.4,0.6],[0.5,0.74],[0.28,0.4]][kind],W=[0.17,0.15,0.09,0.2][kind],Z=[[0.27,0.38],[0.27,0.4],[0.2,0.28],[0.24,0.34]][kind];
-  const h=rnd(H[0],H[1]),n=ri(2,4),r=rnd(0.036,0.05)*(kind===2?0.8:1),bark=kind===2?hsl(0.11,0.18,rnd(0.8,0.88)):hsl(rnd(0.05,0.08),rnd(0.32,0.45),rnd(0.28,0.38));
+  const H=[[0.34,0.5],[0.4,0.6],[0.5,0.74],[0.44,0.58]][kind],W=[0.17,0.15,0.09,0.2][kind],Z=[[0.27,0.38],[0.27,0.4],[0.2,0.28],[0.24,0.34]][kind];
+  const h=rnd(H[0],H[1]),n=kind===3?ri(3,4):ri(2,4),r=rnd(0.036,0.05)*(kind===2?0.8:1),bark=kind===2?hsl(0.11,0.18,rnd(0.8,0.88)):hsl(rnd(0.05,0.08),rnd(0.32,0.45),rnd(0.28,0.38));
   const la=rnd(0,6.28),ln=rnd(0,0.07),knee=new V3(Math.cos(la)*ln,h*rnd(0.45,0.6),Math.sin(la)*ln),top=new V3(Math.cos(la+rnd(-1,1))*ln*rnd(0.2,1.5),h,Math.sin(la+rnd(-1,1))*ln*rnd(0.2,1.5));
   const wood=[{g:limb(new V3(0,-0.03,0),knee,r*1.35,r,6),c:bark,low:0.8},{g:limb(knee.clone().setY(knee.y-0.01),top,r,r*0.7,6),c:bark}],cubes=[],a0=rnd(0,6.28);let wide=0;
   for(let i=0;i<n;i++){const big=i===0,s=rnd(Z[0],Z[1])*(big?1.12:rnd(0.7,0.95)),a=a0+i*6.28/Math.max(1,n-1)+rnd(-0.5,0.5),d=big?rnd(0,0.04):W*rnd(0.75,1.2);
@@ -1184,8 +1184,10 @@ function addTree(g,c,sway,want){
   const sh=new THREE.Mesh(poolGeo,treeShadowMat);sh.userData.keep=true;sh.scale.set(wide*2.1,1,wide*2.1);sh.position.y=0.012;sh.renderOrder=1;if(!c.cliff)tr.add(sh);
   if(sway){tr.userData.keep=true;swayers.push({o:tr,ph:rnd(0,6.28),amp:rnd(0.02,0.05)})}
   g.add(tr)}
+// real stone colours only: greys, with a few warm grey-browns
+const rockCol=()=>new THREE.Color(pick([0x8e9194,0x9a9c9e,0x7f8285,0xa3a4a2,0x8c8980,0x98948a])).offsetHSL(0,0,rnd(-0.04,0.04));
 // one to three boulders leaning together
-function addRocks(g,r){const n=Math.random()<0.45?1:ri(2,3),x=rnd(-0.5,0.5),z=rnd(-0.5,0.5),c=hsl(rnd(0.05,0.66),rnd(0.02,0.09),rnd(0.58,0.7));let a=rnd(0,6.28);
+function addRocks(g,r){const n=Math.random()<0.45?1:ri(2,3),x=rnd(-0.5,0.5),z=rnd(-0.5,0.5),c=rockCol();let a=rnd(0,6.28);
   for(let i=0;i<n;i++){const k=i?rnd(0.4,0.7):1,m=new THREE.Mesh(weld([{g:rockGeo(r*k),c:c.clone().offsetHSL(0,0,rnd(-0.04,0.04)),low:0.82}]),sceneVC);a+=rnd(1.2,2.6);
     m.position.set(x+(i?Math.cos(a)*r*1.25:0),r*k*0.4,z+(i?Math.sin(a)*r*1.25:0));m.castShadow=TIER>0;g.add(m)}}
 const catArr=arrs=>{let n=0;arrs.forEach(a=>n+=a.length);const r=new Float32Array(n);let k=0;arrs.forEach(a=>{r.set(a,k);k+=a.length});return r};
@@ -1861,7 +1863,7 @@ function makeDeco(c){
   const put=(m,r)=>{const a=rnd(0,6.28),d=Math.sqrt(Math.random())*r;m.position.set(Math.cos(a)*d,0,Math.sin(a)*d);m.rotation.y=rnd(0,6.28);st.add(m);return m};
   if(c.beach){                                   // pebbles, shells and a bit of dune grass
     for(let i=0,n=ri(1,4);i<n;i++){
-      if(Math.random()<0.5)put(new THREE.Mesh(weld([{g:rockGeo(rnd(0.03,0.07)),c:hsl(rnd(0.08,0.14),rnd(0.04,0.18),rnd(0.55,0.75))}]),sceneVC),0.72).position.y=0.02;
+      if(Math.random()<0.5)put(new THREE.Mesh(weld([{g:rockGeo(rnd(0.03,0.07)),c:rockCol()}]),sceneVC),0.72).position.y=0.02;
       else put(tuft(0.12,0.22,ri(4,8),0.19,0.38,0.54),0.72)}
     if(Math.random()<0.25)put(new THREE.Mesh(new THREE.ConeGeometry(0.035,0.03,6),M(pick([0xf4d9c8,0xf7efe0,0xe9b8a0]))),0.5).position.y=0.015;
     st.position.set(c.pos.x,c.topY,c.pos.z);if(st.children.length)fieldStatic.push([c,st]);return}
