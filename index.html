@@ -1074,13 +1074,11 @@ function riverCut(m,keyName){const base=m.onBeforeCompile;m.onBeforeCompile=sh=>
      c2=mix(c2,vec3(0.557,0.545,0.518)*(1.0-0.15*uWet),qk);
      float hh=fract(sin(dot(floor(vWP.xz*2.5),vec2(12.9898,78.233)))*43758.5453);
      c2=mix(c2,vec3(0.94,0.96,1.0),clamp(uSnow*1.35-hh*0.35,0.0,1.0)*max(sandK,qk));
-     // the octagon tiles: just a breath of an outline in the grass, fading away as you zoom out
-     {vec2 g=vec2(dot(vWP.xz,uGR),dot(vWP.xz,uGU));vec2 o=abs(g-floor(g/1.6+0.5)*1.6);
-      float e=0.8-max(max(o.x,o.y),(o.x+o.y)*0.7071),lw=max(0.022,0.8*uPx);
-      float ln=1.0-smoothstep(lw*0.5,lw*0.5+max(0.022,uPx),abs(e)),li=smoothstep(0.0,0.03,e)*(1.0-smoothstep(0.03,0.16,e));
-      float k=TILE_K*(1.0-0.6*max(sandK,qk))*clamp(1.25-uPx*11.0,0.35,1.0);
-      c2*=1.0-k*ln;c2+=k*0.3*li*c2;}
-     diffuseColor.rgb=c2;}`).replace(/TILE_K/g,'0.085')}}
+     // the octagon tiles: every other one is a shade darker, all over (no outlines), a touch more so when zoomed out
+     {vec2 g=vec2(dot(vWP.xz,uGR),dot(vWP.xz,uGU)),id=floor(g/1.6+0.5),o=abs(g-id*1.6);
+      float e=0.8-max(max(o.x,o.y),(o.x+o.y)*0.7071),aa=max(0.012,uPx);
+      c2*=1.0-TILE_K*mod(id.x+id.y,2.0)*smoothstep(-aa*0.5,aa*0.5,e)*(1.0-0.5*max(sandK,qk))*(1.0-0.45*uSnow)*clamp(0.85+uPx*8.0,1.0,1.4);}
+     diffuseColor.rgb=c2;}`).replace(/TILE_K/g,'0.075')}}
 groundMat.customProgramCacheKey=()=>'ground';   // made once TOP is known
 riverCut(groundMat,'groundcut');
 const terMat=riverCut(seasonize(new THREE.MeshLambertMaterial({vertexColors:true})),'tercut');
