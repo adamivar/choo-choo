@@ -1084,49 +1084,110 @@ canopyMat.onBeforeCompile=sh=>{Object.assign(sh.uniforms,SEASON);
      transformed.x+=hf*(uWind*(0.09*gust+0.05*sw)+0.008*sw);transformed.z+=hf*uWind*0.04*sw;`)
    .replace('#include <color_vertex>',`#include <color_vertex>
      {float au=clamp(uLeafAut*1.4-seed*0.4,0.0,1.0);
-      vec3 summer=kind<0.5?vec3(0.26,0.56,0.2):kind<1.5?vec3(0.3,0.62,0.22):kind<2.5?vec3(0.5,0.74,0.28):vec3(0.3,0.6,0.26);
+      vec3 summer=kind<0.5?vec3(0.26,0.56,0.2):kind<1.5?vec3(0.3,0.62,0.22):kind<2.5?vec3(0.4,0.66,0.26):vec3(0.3,0.6,0.26);
       vec3 spring=kind<2.5?summer*vec3(1.25,1.12,1.0)+vec3(0.06,0.06,0.0):vec3(0.4,0.7,0.3);
       vec3 fall=kind<0.5?vec3(0.68,0.4,0.13):kind<1.5?vec3(0.86,0.2,0.1):kind<2.5?vec3(0.96,0.78,0.18):vec3(0.86,0.38,0.2);
       vec3 c=mix(summer,spring,uFresh);
-      if(kind>2.5)c=mix(c,vec3(1.0,0.74,0.84),uBloom*(0.7+0.3*seed));
+      if(kind>2.5)c=mix(c,vec3(0.98,0.42,0.62),uBloom*(0.7+0.3*seed));
       c=mix(c,fall,au);
       float up=clamp(normal.y,0.0,1.0);c=mix(c,vec3(0.95,0.97,1.0),uSnow*up*0.9);
       vColor.rgb=c*color;}`);
 };
 canopyMat.customProgramCacheKey=()=>'canopy';
 const treeShadowMat=new THREE.MeshBasicMaterial({color:0x1d3318,map:poolTex,transparent:true,opacity:0.3,depthWrite:false});
-function canopyGeo(kind,seed){
-  const blobs=[],B=(x,y,z,r,sy)=>blobs.push({x,y,z,r,sy:sy||1});
-  if(kind===0){B(0,0.5,0,0.24);B(0.15,0.44,0.07,0.17);B(-0.14,0.46,-0.06,0.18);B(0.02,0.66,0.02,0.16)}
-  else if(kind===1){B(0,0.56,0,0.27,1.1);B(0.12,0.42,-0.1,0.15);B(-0.12,0.44,0.1,0.15)}
-  else if(kind===2){B(0,0.6,0,0.15,1.7);B(0.05,0.85,0.02,0.1,1.5)}
-  else{B(0,0.46,0,0.22,0.8);B(0.17,0.42,0.05,0.16,0.8);B(-0.16,0.43,-0.05,0.16,0.8);B(0,0.55,0.12,0.14,0.8)}
-  const P=[],N=[],CE=[],C=[];
-  for(const b of blobs){const g=new THREE.IcosahedronGeometry(b.r,0);g.scale(1,b.sy,1);g.rotateY(Math.random()*6.28);g.translate(b.x,b.y,b.z);
-    const p=g.attributes.position,n=g.attributes.normal;
-    for(let i=0;i<p.count;i++){P.push(p.getX(i),p.getY(i),p.getZ(i));N.push(n.getX(i),n.getY(i),n.getZ(i));CE.push(b.x,b.y,b.z);const v=rnd(0.85,1.1);C.push(v,v,v)}
-    g.dispose()}
+// ---------- everything that grows (and every rock) is generated: random numbers in, a one-off shape out ----------
+const _tm=new THREE.Matrix4(),turn=(g,q)=>g.applyMatrix4(_tm.makeRotationFromQuaternion(q));
+const _q=new THREE.Quaternion(),_qe=new THREE.Euler(),_gc=new THREE.Color();
+const spin=()=>_q.setFromEuler(_qe.set(rnd(0,6.28),Math.acos(rnd(-1,1)),rnd(0,6.28)));       // any which way up
+const hsl=(h,s1,l)=>new THREE.Color().setHSL(h,s1,l);
+// glue parts {g:geometry,c:colour,low:shade at the bottom} into one flat-shaded, vertex-coloured geometry
+function weld(parts){const P=[],C=[];
+  for(const o of parts){const g=o.g.index?o.g.toNonIndexed():o.g,p=g.attributes.position;let y0=1e9,y1=-1e9;
+    for(let i=0;i<p.count;i++){y0=Math.min(y0,p.getY(i));y1=Math.max(y1,p.getY(i))}
+    for(let i=0;i<p.count;i++){const y=p.getY(i),k=(o.low||1)+(1-(o.low||1))*(y1>y0?(y-y0)/(y1-y0):1);P.push(p.getX(i),y,p.getZ(i));C.push(o.c.r*k,o.c.g*k,o.c.b*k)}
+    g.dispose();o.g.dispose()}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();return g}
+// a tapering limb from A to B
+function limb(A,B,r0,r1,sides){const d=B.clone().sub(A),L=d.length(),g=new THREE.CylinderGeometry(r1,r0,L,sides||5,1);g.rotateY(rnd(0,6.28));
+  turn(g,_q.setFromUnitVectors(new V3(0,1,0),d.normalize()));g.translate((A.x+B.x)/2,(A.y+B.y)/2,(A.z+B.z)/2);return g}
+// a boulder: a cube whose corners have been knocked about, tipped over at random
+function rockGeo(r){const g=new THREE.BoxGeometry(1,1,1),p=g.attributes.position,k=rnd(0,999),sx=rnd(0.8,1.25),sy=rnd(0.65,1),sz=rnd(0.8,1.25);
+  for(let i=0;i<p.count;i++){const x=p.getX(i),y=p.getY(i),z=p.getZ(i),h=j=>0.72+0.5*hash3(x*3+k,y*5+j,z*7+k);p.setXYZ(i,x*sx*h(1),y*sy*h(2),z*sz*h(3))}
+  const f=r*1.5;g.scale(f,f,f);turn(g,spin());const o=g.toNonIndexed();o.computeVertexNormals();g.dispose();return o}
+// a bush: a huddle of small tumbled cubes
+function bushGeo(r){const n=ri(2,4),parts=[];for(let i=0;i<n;i++){const z=r*rnd(0.85,1.3),g=new THREE.BoxGeometry(z,z,z),a=i/n*6.28+rnd(-0.5,0.5),d=r*rnd(0.25,0.6);
+    turn(g,spin());g.translate(Math.cos(a)*d,rnd(-0.15,0.3)*r,Math.sin(a)*d);parts.push({g,c:_gc.set(0xffffff).clone()})}
+  const g=weld(parts);g.deleteAttribute('color');return g}
+// a tuft of grass: blades fanning out from one spot, each its own height, lean and shade
+function tuft(h0,h1,n,hue,sat,lum){const P=[],C=[];
+  for(let i=0;i<n;i++){const a=i/n*6.28+rnd(-0.6,0.6),h=rnd(h0,h1),lean=h*rnd(0.1,0.55),w=rnd(0.014,0.024),x=Math.cos(a),z=Math.sin(a),bx=x*rnd(0.01,0.04),bz=z*rnd(0.01,0.04);
+    const c=hsl(hue+rnd(-0.02,0.02),sat*rnd(0.9,1.1),lum*rnd(0.85,1.15)),tip=[bx+x*lean,h,bz+z*lean],b=[0,1,2].map(k=>{const t=a+k*2.094;return[bx+Math.cos(t)*w,0,bz+Math.sin(t)*w]});
+    for(let k=0;k<3;k++){const u=b[(k+1)%3],v=b[k];P.push(...u,...v,...tip);C.push(c.r*0.8,c.g*0.8,c.b*0.8,c.r*0.8,c.g*0.8,c.b*0.8,c.r*1.12,c.g*1.12,c.b*1.12)}}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();
+  return new THREE.Mesh(g,sceneVC)}
+// the leaves: 2 to 4 cubes, each at its own size and tilt, one at the end of every limb
+function canopyGeo(kind,seed,cubes){
+  const P=[],N=[],CE=[],C=[],tr=rnd(0.86,1.14),tg=rnd(0.93,1.07),tb=rnd(0.85,1.15);
+  let y0=1e9,y1=-1e9;for(const b of cubes){y0=Math.min(y0,b.p.y-b.s*0.6);y1=Math.max(y1,b.p.y+b.s*0.6)}
+  for(const b of cubes){const bx=new THREE.BoxGeometry(b.s*rnd(0.9,1.12),b.s*rnd(0.9,1.12),b.s*rnd(0.9,1.12));turn(bx,b.q);const g=bx.toNonIndexed(),p=g.attributes.position,n=g.attributes.normal,sh=rnd(0.94,1.06);
+    for(let i=0;i<p.count;i++){const y=p.getY(i)+b.p.y,k=sh*(0.8+0.3*(y-y0)/(y1-y0));P.push(p.getX(i)+b.p.x,y,p.getZ(i)+b.p.z);N.push(n.getX(i),n.getY(i),n.getZ(i));CE.push(b.p.x,b.p.y,b.p.z);C.push(k*tr,k*tg,k*tb)}
+    g.dispose();bx.dispose()}
   const g=new THREE.BufferGeometry(),n=P.length/3;
   g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('normal',new THREE.Float32BufferAttribute(N,3));
   g.setAttribute('cen',new THREE.Float32BufferAttribute(CE,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));
   g.setAttribute('seed',new THREE.Float32BufferAttribute(new Array(n).fill(seed),1));g.setAttribute('kind',new THREE.Float32BufferAttribute(new Array(n).fill(kind),1));
   g.computeBoundingSphere();g.boundingSphere.radius+=0.4;return g}
-function addLeafyTree(g,c,sway){
+// leaves cast shadows too, and those shrink with the leaves in winter
+const canopyDepth=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+canopyDepth.onBeforeCompile=sh=>{sh.uniforms.uLeaf=SEASON.uLeaf;
+  sh.vertexShader=sh.vertexShader.replace('#include <common>','#include <common>\nattribute vec3 cen;attribute float seed;uniform float uLeaf;')
+   .replace('#include <begin_vertex>','#include <begin_vertex>\nfloat lv=clamp(uLeaf*1.5-seed*0.5,0.0,1.0);lv=lv*lv*(3.0-2.0*lv);transformed=cen+(transformed-cen)*lv;')};
+// builds a leafy tree at the group's origin; returns how wide it is
+function growLeafy(tr,sway){
   const kind=Math.random()<0.15?3:ri(0,2),seed=Math.random();
-  const tr=new THREE.Group();const a=Math.random()*6.28,rr=c.cliff?Math.random()*0.22:0.15+Math.random()*0.4;
-  tr.position.set(Math.cos(a)*rr,0,Math.sin(a)*rr);const s=rnd(0.85,1.2);tr.scale.set(s,s,s);tr.rotation.y=Math.random()*6.28;
-  const bark=kind===2?0xe9e4d8:0x7a5233;
-  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.035,0.055,kind===2?0.62:0.5,6),M(bark));trunk.position.y=kind===2?0.31:0.25;tr.add(trunk);
-  // bare branches, seen in winter
-  for(let i=0;i<4;i++){const br=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.022,0.28,4),M(bark));const an=i*1.57+rnd(-0.3,0.3);
-    br.position.set(Math.cos(an)*0.07,0.48+i*0.03,Math.sin(an)*0.07);br.rotation.set(Math.sin(an)*0.75,0,-Math.cos(an)*0.75);tr.add(br)}
-  if(kind===2)for(let i=0;i<3;i++){const mk=new THREE.Mesh(new THREE.BoxGeometry(0.075,0.015,0.075),M(0x3a3632));mk.position.set(0,0.12+i*0.15,0);mk.rotation.y=i;tr.add(mk)}
-  tr.children.forEach(m=>m.castShadow=TIER>0);
-  const can=new THREE.Mesh(canopyGeo(kind,seed),canopyMat);can.userData.keep=true;can.receiveShadow=true;tr.add(can);
-  const sh=new THREE.Mesh(poolGeo,treeShadowMat);sh.userData.keep=true;sh.scale.set(0.75,1,0.75);sh.position.set(0.12,0.012,0.08);sh.renderOrder=1;tr.add(sh);
-  if(sway){mergeMeshes(tr,true);tr.userData.keep=true;swayers.push({o:tr,ph:Math.random()*6.28,amp:rnd(0.02,0.04)})}
-  g.add(tr);
-}
+  // each kind only sets a rough habit (tall and slim, low and wide...); the rest is chance
+  const H=[[0.34,0.5],[0.4,0.6],[0.5,0.74],[0.28,0.4]][kind],W=[0.17,0.15,0.09,0.2][kind],Z=[[0.27,0.38],[0.27,0.4],[0.2,0.28],[0.24,0.34]][kind];
+  const h=rnd(H[0],H[1]),n=ri(2,4),r=rnd(0.036,0.05)*(kind===2?0.8:1),bark=kind===2?hsl(0.11,0.18,rnd(0.8,0.88)):hsl(rnd(0.05,0.08),rnd(0.32,0.45),rnd(0.28,0.38));
+  const la=rnd(0,6.28),ln=rnd(0,0.07),knee=new V3(Math.cos(la)*ln,h*rnd(0.45,0.6),Math.sin(la)*ln),top=new V3(Math.cos(la+rnd(-1,1))*ln*rnd(0.2,1.5),h,Math.sin(la+rnd(-1,1))*ln*rnd(0.2,1.5));
+  const wood=[{g:limb(new V3(0,-0.03,0),knee,r*1.35,r,6),c:bark,low:0.8},{g:limb(knee.clone().setY(knee.y-0.01),top,r,r*0.7,6),c:bark}],cubes=[],a0=rnd(0,6.28);let wide=0;
+  for(let i=0;i<n;i++){const big=i===0,s=rnd(Z[0],Z[1])*(big?1.12:rnd(0.7,0.95)),a=a0+i*6.28/Math.max(1,n-1)+rnd(-0.5,0.5),d=big?rnd(0,0.04):W*rnd(0.75,1.2);
+    const p=new V3(top.x+Math.cos(a)*d,h+(big?s*0.32:kind===2?rnd(-0.12,0.3):rnd(-0.06,0.2)),top.z+Math.sin(a)*d);
+    cubes.push({p,s,q:spin().clone()});wide=Math.max(wide,d+s*0.6);
+    // a limb runs to the heart of each cube, so nothing pokes out in summer and winter shows a real skeleton
+    wood.push({g:limb(top.clone().setY(h-rnd(0.02,0.1)),p,r*0.55,r*0.25,4),c:bark})}
+  if(kind===2)for(let i=0,m=ri(2,4);i<m;i++){const g=new THREE.CylinderGeometry(r*1.18,r*1.2,rnd(0.012,0.025),6);const y=h*(0.15+0.65*i/m)+rnd(0,0.04),k=Math.min(1,y/knee.y);g.translate(knee.x*k,y,knee.z*k);wood.push({g,c:hsl(0.08,0.08,0.22)})}
+  const trunk=new THREE.Mesh(weld(wood),sceneVC);trunk.castShadow=TIER>0;tr.add(trunk);
+  const can=new THREE.Mesh(canopyGeo(kind,seed,cubes),canopyMat);can.userData.keep=true;can.receiveShadow=true;can.castShadow=TIER>0;can.customDepthMaterial=canopyDepth;tr.add(can);
+  return wide}
+// an evergreen: 2 to 4 square skirts, each twisted, tipped and sized by chance
+function growPine(tr,dark){
+  const n=ri(2,4),h=rnd(0.62,0.98),r=rnd(0.19,0.28),hue=rnd(0.365,0.41),sat=rnd(0.36,0.5),lum=rnd(0.34,0.42)*(dark?0.86:1),parts=[];
+  parts.push({g:limb(new V3(0,-0.03,0),new V3(rnd(-0.01,0.01),0.22,rnd(-0.01,0.01)),0.055,0.042,5),c:hsl(rnd(0.05,0.08),0.4,0.33)});
+  let yaw=rnd(0,1.57);
+  for(let i=0;i<n;i++){const k=i/n,w=r*(1-k*0.62)*rnd(0.92,1.08),t=h/n*rnd(1.3,1.55),g=new THREE.CylinderGeometry(i===n-1?0.004:w*0.42,w*1.2,t,4,1);
+    yaw+=rnd(0.45,1.1);g.rotateY(yaw);g.rotateX(rnd(-0.07,0.07));g.rotateZ(rnd(-0.07,0.07));g.translate(rnd(-0.012,0.012),0.15+h*k*0.92+t/2,rnd(-0.012,0.012));
+    parts.push({g,c:hsl(hue,sat,lum*(1+k*0.22)),low:0.78})}
+  const m=new THREE.Mesh(weld(parts),sceneVC);m.castShadow=TIER>0;tr.add(m);return r*1.1}
+// a tree anywhere on this tile, as long as it isn't crowding another tree, standing in the water or hanging off a cliff
+const treeSpots=[];
+function addTree(g,c,sway,want){
+  const tr=new THREE.Group(),s=rnd(0.82,1.28),leafy=Math.random()<(c.cliff&&!c.plateau?(TIER===0?0.1:0.3):0.6);
+  let ok=false,x,z,u,v;
+  for(let k=0;k<6&&!ok;k++){u=rnd(-0.66,0.66);v=rnd(-0.66,0.66);if(Math.abs(u)+Math.abs(v)>0.92)continue;     // corners stay free for diagonal track
+    x=_GR.r.x*u+_GR.u.x*v;z=_GR.r.z*u+_GR.u.z*v;const wx=c.pos.x+x,wz=c.pos.z+z;
+    if(want&&Math.random()>want(wx,wz))return;
+    ok=waterDist(wx,wz)>0.3&&(!c.cliff||terrainInfo(wx,wz).s>0.85)&&!treeSpots.some(t=>(t[0]-wx)**2+(t[1]-wz)**2<(t[2]+0.24*s)**2)}
+  if(!ok)return;
+  const wide=(leafy?growLeafy(tr):growPine(tr,c.cliff))*s;
+  tr.position.set(x,0,z);tr.scale.set(s*rnd(0.95,1.05),s*rnd(0.9,1.12),s*rnd(0.95,1.05));tr.rotation.y=rnd(0,6.28);
+  treeSpots.push([c.pos.x+x,c.pos.z+z,wide*0.8]);
+  const sh=new THREE.Mesh(poolGeo,treeShadowMat);sh.userData.keep=true;sh.scale.set(wide*2.1,1,wide*2.1);sh.position.y=0.012;sh.renderOrder=1;if(!c.cliff)tr.add(sh);
+  if(sway){tr.userData.keep=true;swayers.push({o:tr,ph:rnd(0,6.28),amp:rnd(0.02,0.05)})}
+  g.add(tr)}
+// one to three boulders leaning together
+function addRocks(g,r){const n=Math.random()<0.45?1:ri(2,3),x=rnd(-0.5,0.5),z=rnd(-0.5,0.5),c=hsl(rnd(0.05,0.66),rnd(0.02,0.09),rnd(0.58,0.7));let a=rnd(0,6.28);
+  for(let i=0;i<n;i++){const k=i?rnd(0.4,0.7):1,m=new THREE.Mesh(weld([{g:rockGeo(r*k),c:c.clone().offsetHSL(0,0,rnd(-0.04,0.04)),low:0.82}]),sceneVC);a+=rnd(1.2,2.6);
+    m.position.set(x+(i?Math.cos(a)*r*1.25:0),r*k*0.4,z+(i?Math.sin(a)*r*1.25:0));m.castShadow=TIER>0;g.add(m)}}
 const catArr=arrs=>{let n=0;arrs.forEach(a=>n+=a.length);const r=new Float32Array(n);let k=0;arrs.forEach(a=>{r.set(a,k);k+=a.length});return r};
 function bakeable(m){return!!(m&&m.isMeshLambertMaterial&&!m.transparent&&!m.userData.noBake&&(!m.emissive||m.emissive.r+m.emissive.g+m.emissive.b===0))}
 function meshArrays(o,inv){
@@ -1324,10 +1385,9 @@ function waterDist(x,z){const R=MAP.river;if(!R)return 9;let d=overWater(x,z);co
 function riverBanks(P){const grp=new THREE.Group();
   for(let i=4;i<P.length-2;i+=3){const a=P[i-1],b=P[i+1],t=b.clone().sub(a).setY(0).normalize(),nr=new V3(-t.z,0,t.x);
     [-1,1].forEach(sd=>{const r=Math.random();const p=P[i].clone().addScaledVector(nr,sd*rnd(0.44,0.62));
-      if(r<0.28){const st=new THREE.Mesh(new THREE.DodecahedronGeometry(rnd(0.05,0.1)),M(pick([0x9b8670,0xa7a9b4,0x8f7a64])));st.position.set(p.x,TOP+0.03,p.z);st.rotation.set(rnd(0,3),rnd(0,3),0);grp.add(st)}
-      else if(r<0.5){for(let k=0;k<ri(3,5);k++){const rd=new THREE.Mesh(new THREE.ConeGeometry(0.018,rnd(0.16,0.28),4),M(pick([0x5f9a3c,0x6fa847,0x7a9a3a])));
-        rd.position.set(p.x+rnd(-0.06,0.06),TOP+0.09,p.z+rnd(-0.06,0.06));rd.rotation.set(rnd(-0.25,0.25),0,rnd(-0.25,0.25));grp.add(rd)}}})}
-  for(let i=20;i<P.length-10;i+=ri(30,55)){const st=new THREE.Mesh(new THREE.DodecahedronGeometry(rnd(0.08,0.13)),M(0x9aa0a8));st.position.set(P[i].x+rnd(-0.1,0.1),TOP-RIV_DROP,P[i].z+rnd(-0.1,0.1));grp.add(st)}
+      if(r<0.28){const st=new THREE.Mesh(rockGeo(rnd(0.05,0.1)),M(pick([0x9b8670,0xa7a9b4,0x8f7a64])));st.position.set(p.x,TOP+0.03,p.z);st.rotation.set(rnd(0,3),rnd(0,3),0);grp.add(st)}
+      else if(r<0.5){const rd=tuft(0.18,0.34,ri(5,9),0.24,0.44,0.42);rd.position.set(p.x,TOP,p.z);grp.add(rd)}})}
+  for(let i=20;i<P.length-10;i+=ri(30,55)){const st=new THREE.Mesh(rockGeo(rnd(0.08,0.13)),M(0x9aa0a8));st.position.set(P[i].x+rnd(-0.1,0.1),TOP-RIV_DROP,P[i].z+rnd(-0.1,0.1));grp.add(st)}
   grp.children.forEach(m=>m.castShadow=TIER>0);mergeMeshes(grp,SWAY_FIELD?{s:SWAY_FIELD,ds:SWAY_FIELD}:true);scene.add(grp)}
 // the 3D river bed: banks sloping down into the water on both sides (follows the hill on the plateau)
 const chanMat=new THREE.MeshLambertMaterial({vertexColors:true,flatShading:true,side:THREE.DoubleSide});
@@ -1401,7 +1461,7 @@ function buildPlateau(){
    for(const[v,sd,r]of[[0.15,-1,0.13],[0.2,1,0.11],[0.55,-1,0.16],[0.5,1,0.15],[0.92,-1,0.2],[0.95,1,0.18],[0.98,-1.7,0.13]]){
      const y=top2-(top2-yb)*v,d=Math.min(dEnd,Math.max(slopeAt(y)+0.04,0.06+0.22*Math.sqrt(v)));
      const p=lip.clone().addScaledVector(out,d-0.03).addScaledVector(side,sd*(fw+0.12*v+r*0.55));
-     const b=new THREE.Mesh(new THREE.DodecahedronGeometry(r,0),M(pick([0x8f7a64,0x9b8670,0x857260])));b.position.set(p.x,y,p.z);b.rotation.set(rnd(0,3),rnd(0,3),0);b.scale.y=0.8;b.castShadow=true;scene.add(b)}}
+     const b=new THREE.Mesh(rockGeo(r),M(pick([0x8f7a64,0x9b8670,0x857260])));b.position.set(p.x,y,p.z);b.rotation.set(rnd(0,3),rnd(0,3),0);b.scale.y=0.8;b.castShadow=true;scene.add(b)}}
   const foot=lip.clone().addScaledVector(out,slopeAt(TOP)+0.1);
   PLAT.foam=[];for(let i=0;i<11;i++){const f=new THREE.Mesh(new THREE.IcosahedronGeometry(rnd(0.06,0.11),0),foamMat);
     const p=foot.clone().addScaledVector(side,rnd(-0.32,0.32)).addScaledVector(out,rnd(-0.05,0.25));f.position.set(p.x,TOP-RIV_DROP+0.02,p.z);scene.add(f);PLAT.foam.push({f,ph:Math.random()*6.28,y0:f.position.y})}
@@ -1410,10 +1470,9 @@ function buildPlateau(){
   for(let i=0;i<14;i++){const m=new THREE.Mesh(new THREE.IcosahedronGeometry(1,0),mistMat.clone());scene.add(m);PLAT.mist.push({m,ph:Math.random(),dx:rnd(-0.4,0.4),dz:rnd(-0.1,0.4)})}
   PLAT.foot=foot;PLAT.out=out;PLAT.side=side;
   {const back=Math.atan2(-out.z,-out.x);
-   [[back+1.1,0.14],[back+1.35,0.09],[back-1.2,0.12],[back+2.6,0.1],[back-2.4,0.08]].forEach(([a,sz])=>{const r=pondR(a)+0.02,st=new THREE.Mesh(new THREE.DodecahedronGeometry(sz,0),M(pick([0x9b8670,0xa7a9b4,0x8f7a64])));
+   [[back+1.1,0.14],[back+1.35,0.09],[back-1.2,0.12],[back+2.6,0.1],[back-2.4,0.08]].forEach(([a,sz])=>{const r=pondR(a)+0.02,st=new THREE.Mesh(rockGeo(sz),M(pick([0x9b8670,0xa7a9b4,0x8f7a64])));
      st.position.set(pc.x+Math.cos(a)*r,TOP-0.01,pc.z+Math.sin(a)*r);st.rotation.set(rnd(0,3),rnd(0,3),0);st.castShadow=true;scene.add(st)});
-   for(let k=0;k<9;k++){const a=back-1.9+rnd(-0.25,0.25),r=pondR(a)-0.05+rnd(-0.05,0.05),rd=new THREE.Mesh(new THREE.ConeGeometry(0.02,rnd(0.18,0.3),4),M(pick([0x5f9a3c,0x6fa847,0x7a9a3a])));
-     rd.position.set(pc.x+Math.cos(a)*r,TOP+0.05,pc.z+Math.sin(a)*r);rd.rotation.set(rnd(-0.2,0.2),0,rnd(-0.2,0.2));scene.add(rd)}}
+   for(let k=0;k<4;k++){const a=back-1.9+rnd(-0.3,0.3),r=pondR(a)+rnd(-0.06,0.06),rd=tuft(0.2,0.36,ri(5,8),0.24,0.44,0.42);rd.position.set(pc.x+Math.cos(a)*r,TOP-0.03,pc.z+Math.sin(a)*r);scene.add(rd)}}
   PLAT.sound=lip.clone().setY(TOP);
 }
 function updatePlateau(dt){
@@ -1521,8 +1580,8 @@ function groundAt(cx,cy,y){const o=CAM0.clone().addScaledVector(camR,cx).addScal
          let t=Math.random();if(Math.abs(t-0.5)<0.22)t=t<0.5?t-0.22:t+0.22;t=Math.min(1,Math.max(0,t));
          const p=A.clone().lerp(B,t).addScaledVector(dir,-rnd(-0.04,0.3));if(waterDist(p.x,p.z)<0.15)continue;
          let mesh;
-         if(Math.random()<0.55){const r=rnd(0.05,0.15);mesh=new THREE.Mesh(new THREE.DodecahedronGeometry(r),M(pick(rockCols)));mesh.position.set(p.x,TOP+r*0.35,p.z);mesh.rotation.set(rnd(0,3),rnd(0,3),0)}
-         else{const r=rnd(0.08,0.16);mesh=new THREE.Mesh(new THREE.IcosahedronGeometry(r,0),M(pick(shrubCols)));mesh.scale.set(1,0.75,1);mesh.position.set(p.x,TOP+r*0.55,p.z)}
+         if(Math.random()<0.55){const r=rnd(0.05,0.15);mesh=new THREE.Mesh(rockGeo(r),M(pick(rockCols)));mesh.position.set(p.x,TOP+r*0.35,p.z);mesh.rotation.set(rnd(0,3),rnd(0,3),0)}
+         else{const r=rnd(0.08,0.16);mesh=new THREE.Mesh(bushGeo(r),M(pick(shrubCols)));mesh.scale.set(1,0.75,1);mesh.position.set(p.x,TOP+r*0.55,p.z)}
          mesh.castShadow=TIER>0;cliffStatic.add(mesh);
        }
      }}
@@ -1664,7 +1723,7 @@ const seaMat=new THREE.ShaderMaterial({
     H.add(q)}
   // rock breakwaters with harbour lights at the tips
   [[-1,hRed],[1,hGreen]].forEach(([sd,lm])=>{const cy=sd*(HARB_Y+0.7);
-    for(let i=0;i<10;i++){const cx=QX-0.7-i*0.3;const r=new THREE.Mesh(new THREE.DodecahedronGeometry(rnd(0.16,0.26)),M(pick([0x8f8a80,0x9b968b,0x7d786f])));placeAt(r,cx,cy+rnd(-0.12,0.12),WATER_Y+rnd(0,0.08));r.rotation.set(rnd(0,3),rnd(0,3),0);r.castShadow=true;H.add(r)}
+    for(let i=0;i<10;i++){const cx=QX-0.7-i*0.3;const r=new THREE.Mesh(rockGeo(rnd(0.16,0.26)),M(pick([0x8f8a80,0x9b968b,0x7d786f])));placeAt(r,cx,cy+rnd(-0.12,0.12),WATER_Y+rnd(0,0.08));r.rotation.set(rnd(0,3),rnd(0,3),0);r.castShadow=true;H.add(r)}
     const tip=QX-0.7-9*0.3,post=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.07,0.5,8),M(sd<0?0xd23a3a:0x2f9a4a));placeAt(post,tip,cy,WATER_Y+0.35);H.add(post);
     const lt=new THREE.Mesh(new THREE.SphereGeometry(0.06,8,6),lm);placeAt(lt,tip,cy,WATER_Y+0.65);scene.add(lt);harbor.lights.push({m:lt,mat:lm,ph:sd})});
   // container ship moored along the quay
@@ -1795,58 +1854,35 @@ function mid(c,e){const d=DIRS[e];return c.pos.clone().lerp(hexToWorld(c.q+d[0],
 function stopPt(c,e){return mid(c,e).lerp(c.pos,c.conns.size<=1?0.75:0.4)}
 function edgeTo(a,b){for(let e=0;e<NDIR;e++)if(nb(a,e)===b)return e;return -1}
 
-function addTree(g,c,sway){
-  if(Math.random()<(c.cliff?(TIER===0?0.1:0.3):0.6))return addLeafyTree(g,c,sway);
-  const tr=new THREE.Group();const a=Math.random()*6.28,rr=c.cliff?Math.random()*0.22:0.15+Math.random()*0.4;
-  tr.position.set(Math.cos(a)*rr,0,Math.sin(a)*rr);const s=rnd(0.8,1.25);tr.scale.set(s,s,s);
-  const trunk=new THREE.Mesh(new THREE.CylinderGeometry(0.05,0.06,0.2,6),M(0x8a5a35));trunk.position.y=0.1;
-  const f1=new THREE.Mesh(new THREE.ConeGeometry(0.24,0.42,7),M(c.cliff?0x2f8a45:0x3fa34d));f1.position.y=0.36;
-  const f2=new THREE.Mesh(new THREE.ConeGeometry(0.17,0.32,7),M(c.cliff?0x3a9a52:0x4cb85a));f2.position.y=0.56;
-  [trunk,f1,f2].forEach(m=>m.castShadow=TIER>0);tr.add(trunk,f1,f2);
-  if(sway){mergeMeshes(tr,true);tr.userData.keep=true;swayers.push({o:tr,ph:Math.random()*6.28,amp:rnd(0.03,0.06)})}
-  g.add(tr);
-}
 // scenery for one tile: meadow trees sway (and can be cleared one by one); everything else is merged
 function makeDeco(c){
   const st=new THREE.Group(),trees=new THREE.Group();
   if(c.quay)return;
+  const put=(m,r)=>{const a=rnd(0,6.28),d=Math.sqrt(Math.random())*r;m.position.set(Math.cos(a)*d,0,Math.sin(a)*d);m.rotation.y=rnd(0,6.28);st.add(m);return m};
   if(c.beach){                                   // pebbles, shells and a bit of dune grass
-    for(let i=0,n=ri(1,4);i<n;i++){const a=Math.random()*6.28,rr=Math.random()*0.7;
-      if(Math.random()<0.5){const p=new THREE.Mesh(new THREE.DodecahedronGeometry(rnd(0.03,0.07)),M(pick([0xa7a9b4,0xc9c2b2,0x8f8a80])));p.position.set(Math.cos(a)*rr,0.02,Math.sin(a)*rr);st.add(p)}
-      else{const tf=new THREE.Group();tf.position.set(Math.cos(a)*rr,0,Math.sin(a)*rr);
-        for(let j=0;j<4;j++){const b=new THREE.Mesh(new THREE.ConeGeometry(0.018,rnd(0.12,0.2),4),M(pick([0xa9b65e,0xb8bf6a,0x9aa852])));b.position.set(rnd(-0.03,0.03),0.07,rnd(-0.03,0.03));b.rotation.z=rnd(-0.4,0.4);tf.add(b)}st.add(tf)}}
-    if(Math.random()<0.25){const sh=new THREE.Mesh(new THREE.ConeGeometry(0.035,0.03,6),M(pick([0xf4d9c8,0xf7efe0,0xe9b8a0])));sh.position.set(rnd(-0.4,0.4),0.015,rnd(-0.4,0.4));st.add(sh)}
+    for(let i=0,n=ri(1,4);i<n;i++){
+      if(Math.random()<0.5)put(new THREE.Mesh(weld([{g:rockGeo(rnd(0.03,0.07)),c:hsl(rnd(0.08,0.14),rnd(0.04,0.18),rnd(0.55,0.75))}]),sceneVC),0.72).position.y=0.02;
+      else put(tuft(0.12,0.22,ri(4,8),0.19,0.38,0.54),0.72)}
+    if(Math.random()<0.25)put(new THREE.Mesh(new THREE.ConeGeometry(0.035,0.03,6),M(pick([0xf4d9c8,0xf7efe0,0xe9b8a0]))),0.5).position.y=0.015;
     st.position.set(c.pos.x,c.topY,c.pos.z);if(st.children.length)fieldStatic.push([c,st]);return}
-  if(!c.cliff)for(let i=0,n=ri(2,5);i<n;i++){     // grass tufts so the meadow isn't flat
-    const a=Math.random()*6.28,rr=Math.random()*0.75;
-    const tf=new THREE.Group();tf.position.set(Math.cos(a)*rr,0,Math.sin(a)*rr);
-    for(let j=0;j<3;j++){const b=new THREE.Mesh(new THREE.ConeGeometry(0.025,rnd(0.1,0.17),4),M(pick([0x6cbf4f,0x5fae46,0x7acb58])));
-      b.position.set(rnd(-0.04,0.04),0.06,rnd(-0.04,0.04));b.rotation.z=rnd(-0.3,0.3);tf.add(b)}
-    st.add(tf);
-  }
-  const t=Math.random(),px=c.pos.x,pz=c.pos.z;
-  const wood=vnoise(px*0.24+3,pz*0.24),bloom=vnoise(px*0.3+50,pz*0.3);
-  if(c.river){                                     // trees and bushes along the riverbank
-    for(let k=0,m=Math.random()<0.55?ri(1,2):0;k<m;k++)addTree(trees,c,true);
-  }else if(c.plateau){                             // the plateau has little woods and open glades
-    const n=wood>0.6?ri(3,5):wood>0.5?(t<0.4?1:0):(t<0.06?1:0);for(let i=0;i<n;i++)addTree(st,c,false);
-    if(t>0.85){const rk=new THREE.Mesh(new THREE.DodecahedronGeometry(rnd(0.12,0.2)),M(0xa7a9b4));rk.position.set(rnd(-0.3,0.3),0.06,rnd(-0.3,0.3));rk.castShadow=true;st.add(rk)}
-  }else if(c.cliff){
-    if(t<0.7)for(let i=0,n=ri(1,3);i<n;i++)addTree(st,c,false);
-    else{const rk=new THREE.Mesh(new THREE.DodecahedronGeometry(0.22),M(0xa7a9b4));rk.position.set(rnd(-0.3,0.3),0.08,rnd(-0.3,0.3));rk.castShadow=true;st.add(rk)}
-  }else{
-    const nt=wood>0.72?ri(2,4):wood>0.66?(t<0.45?1:0):(t<0.03?1:0);      // groves here and there, the odd lone tree
-    for(let i=0;i<nt;i++)addTree(trees,c,true);
-    const cols=[0xff7eb6,0xffe14d,0xffffff,0xff9f43,0xb48cff],fc=pick(cols),nf=bloom>0.62?ri(9,15):t<0.15?ri(2,5):0;   // flower meadows
-    for(let i=0;i<nf;i++){const a=Math.random()*6.28,rr=Math.sqrt(Math.random())*0.75;
-      const f=new THREE.Mesh(new THREE.SphereGeometry(0.05,6,5),M(Math.random()<0.7?fc:pick(cols)));f.position.set(Math.cos(a)*rr,0.06,Math.sin(a)*rr);st.add(f)}
-    if(t>0.95){const rk=new THREE.Mesh(new THREE.DodecahedronGeometry(0.16),M(0xa7a9b4));rk.position.set(rnd(-0.3,0.3),0.08,rnd(-0.3,0.3));rk.castShadow=true;st.add(rk);
-      const rk2=rk.clone();rk2.scale.set(0.6,0.6,0.6);rk2.position.x+=0.22;rk2.position.z+=0.1;st.add(rk2)}
-    if(bloom<0.35&&wood<0.5)for(let i=0;i<ri(3,6);i++){const tf=new THREE.Group(),a=Math.random()*6.28,rr=Math.random()*0.7;tf.position.set(Math.cos(a)*rr,0,Math.sin(a)*rr);   // long grass
-      for(let j=0;j<4;j++){const b=new THREE.Mesh(new THREE.ConeGeometry(0.022,rnd(0.18,0.28),4),M(pick([0x7fb04a,0x8cbb52,0x6fa344])));b.position.set(rnd(-0.04,0.04),0.1,rnd(-0.04,0.04));b.rotation.z=rnd(-0.35,0.35);tf.add(b)}st.add(tf)}
+  const px=c.pos.x,pz=c.pos.z,sm=(a,b,x)=>{x=Math.min(1,Math.max(0,(x-a)/(b-a)));return x*x*(3-2*x)};
+  const wood=(x,z)=>vnoise(x*0.24+3,z*0.24)*0.75+vnoise(x*0.9+40,z*0.9)*0.25,bloom=vnoise(px*0.3+50,pz*0.3);
+  if(!c.cliff){
+    for(let i=0,n=ri(2,5);i<n;i++)put(tuft(0.09,0.17,ri(4,7),0.29,0.46,0.5),0.78);       // grass tufts so the meadow isn't flat
+    if(bloom<0.35&&wood(px,pz)<0.55)for(let i=0,n=ri(3,6);i<n;i++)put(tuft(0.17,0.32,ri(5,9),0.25,0.42,0.48),0.76)}      // long grass
+  if(c.river){for(let k=0;k<2;k++)if(Math.random()<0.4)addTree(trees,c,true)}               // trees along the riverbank
+  else if(c.plateau){                              // little woods and open glades
+    for(let k=0;k<5;k++)addTree(st,c,false,(x,z)=>0.02+0.85*sm(0.5,0.64,wood(x,z)));
+    if(Math.random()<0.14)addRocks(st,rnd(0.1,0.19))}
+  else if(c.cliff){if(Math.random()<0.7)for(let i=0,n=ri(1,3);i<n;i++)addTree(st,c,false);else addRocks(st,rnd(0.14,0.24))}
+  else{
+    for(let k=0;k<5;k++)addTree(trees,c,true,(x,z)=>0.008+0.85*sm(0.6,0.72,wood(x,z)));       // groves here and there, the odd lone tree
+    const cols=[0xff7eb6,0xffe14d,0xffffff,0xff9f43,0xb48cff],fc=pick(cols),nf=bloom>0.62?ri(9,15):Math.random()<0.15?ri(2,5):0;   // flower meadows
+    for(let i=0;i<nf;i++){const z=rnd(0.05,0.085),f=put(new THREE.Mesh(new THREE.BoxGeometry(z,z,z),M(Math.random()<0.7?fc:pick(cols))),0.76);f.position.y=rnd(0.05,0.09);f.quaternion.copy(spin())}
+    if(Math.random()<0.05)addRocks(st,rnd(0.1,0.19))
   }
   // nothing stands in the water
-  for(const grp of[st,trees])for(const o of grp.children.slice()){const d=waterDist(px+o.position.x,pz+o.position.z);if(d<(grp===trees?0.22:0.08))grp.remove(o)}
+  for(const grp of[st,trees])for(const o of grp.children.slice()){const d=waterDist(px+o.position.x,pz+o.position.z);if(d<(grp===trees?0.22:0.1))grp.remove(o)}
   st.position.set(c.pos.x,c.topY,c.pos.z);
   if(c.cliff)st.children.forEach(o=>{o.position.y+=terrainH(c.pos.x+o.position.x,c.pos.z+o.position.z)-c.topY});
   if(c.cliff)cliffStatic.add(st);else if(st.children.length)fieldStatic.push([c,st]);
