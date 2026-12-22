@@ -989,7 +989,7 @@ function applyTier(t){
   const sh=TIER>0;
   if(renderer.shadowMap.enabled!==sh||(sh&&sun.shadow.mapSize.x!==(TIER===2?2048:1024))){
     renderer.shadowMap.enabled=sh;sun.castShadow=sh;renderer.shadowMap.type=TIER===2?THREE.PCFSoftShadowMap:THREE.PCFShadowMap;
-    sun.shadow.mapSize.set(TIER===2?2048:1024,TIER===2?2048:1024);if(sun.shadow.map){sun.shadow.map.dispose();sun.shadow.map=null}
+    sun.shadow.mapSize.set(TIER===2?2048:1024,TIER===2?2048:1024);sun.shadow.map=null;[SHL.still,SHL.mix].forEach(t=>t&&t.dispose());SHL.still=SHL.mix=null;
     scene.traverse(o=>{if(o.material)(Array.isArray(o.material)?o.material:[o.material]).forEach(m=>m.needsUpdate=true)});dirtyShadows();
   }
   fit();buildFx();
@@ -1665,12 +1665,52 @@ function clampView(){const hw=cam.right/VIEW.zoom,hh=cam.top/VIEW.zoom,{BW,BH}=M
   VIEW.px=xmin>xmax?(xmin+xmax)/2:Math.max(xmin,Math.min(xmax,VIEW.px));
   VIEW.py=ymin>ymax?(ymin+ymax)/2:Math.max(ymin,Math.min(ymax,VIEW.py))}
 function viewCenter(){return groundAt(VIEW.px,VIEW.py,TOP)}
-scene.add(sun.target);const sunOff=new V3(6,14,5);
+scene.add(sun.target);const sunOff=new V3(6,14,5).setLength(60);
 // the sun's shadow box follows the view (shadows are redrawn when the view has moved a bit)
 function followSun(force){const G=viewCenter(),e=Math.min(32,Math.max(cam.right,cam.top*1.55)/VIEW.zoom+2.5);
   if(!force&&VIEW.shadowAt&&VIEW.shadowAt.distanceTo(G)<1.2&&Math.abs(VIEW.shadowE-e)<0.8)return;
   VIEW.shadowAt=G;VIEW.shadowE=e;sun.position.copy(G).add(sunOff);sun.target.position.copy(G);sun.target.updateMatrixWorld();
-  Object.assign(sun.shadow.camera,{left:-e,right:e,top:e,bottom:-e,near:1,far:90});sun.shadow.camera.updateProjectionMatrix();dirtyShadows()}
+  Object.assign(sun.shadow.camera,{left:-e,right:e,top:e,bottom:-e,near:1,far:125});sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias=3*e/sun.shadow.mapSize.x;renderer.shadowMap.needsUpdate=true}
+/* Shadows in two layers. The scenery's shadow map is only redrawn now and then (when the sun or the view
+   has moved a little); every frame a copy of it gets the moving trains drawn on top. */
+const SHL={scene:new THREE.Scene(),cam:new THREE.OrthographicCamera(),still:null,mix:null,rect:null,busy:false,ok:renderer.capabilities.isWebGL2};
+SHL.scene.autoUpdate=false;SHL.scene.overrideMaterial=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking,side:THREE.BackSide,blending:THREE.NoBlending});
+SHL.cam.matrixAutoUpdate=false;SHL.cam.layers.set(5);
+SHL.quad=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:{t:{value:null}},depthFunc:THREE.AlwaysDepth,blending:THREE.NoBlending,extensions:{fragDepth:true},
+  vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}',
+  fragmentShader:'#include <packing>\nuniform sampler2D t;varying vec2 vUv;void main(){vec4 c=texture2D(t,vUv);gl_FragColor=c;gl_FragDepthEXT=unpackRGBAToDepth(c);}'}));
+SHL.quad.frustumCulled=false;SHL.qs=new THREE.Scene();SHL.qs.add(SHL.quad);SHL.qc=new THREE.OrthographicCamera(-1,1,1,-1,0,1);
+const _shp=new V3(),_shm=new THREE.Matrix4();
+{const base=renderer.shadowMap.render;
+ renderer.shadowMap.render=function(l,sc,c){
+  if(SHL.busy)return;
+  const sm=renderer.shadowMap;
+  if(!SHL.ok||!sm.enabled||sc!==scene){base.call(sm,l,sc,c);return}
+  const S=sun.shadow,fresh=sm.needsUpdate||!SHL.still;
+  if(fresh){
+    if(SHL.still&&SHL.still.width!==S.mapSize.x){SHL.still.dispose();SHL.mix.dispose();SHL.still=SHL.mix=null}
+    S.map=SHL.still;sm.needsUpdate=true;base.call(sm,l,sc,c);if(!S.map)return;SHL.still=S.map;
+    if(!SHL.mix){const n=S.mapSize.x;SHL.mix=new THREE.WebGLRenderTarget(n,n,{minFilter:THREE.NearestFilter,magFilter:THREE.NearestFilter,format:THREE.RGBAFormat})}
+    SHL.cam.matrixWorld.copy(S.camera.matrixWorld);SHL.cam.projectionMatrix.copy(S.camera.projectionMatrix);SHL.cam.projectionMatrixInverse.copy(S.camera.projectionMatrixInverse);
+    SHL.half=S.camera.right}
+  S.map=SHL.mix;
+  // which part of the map do the trains touch?
+  const n=SHL.mix.width,cars=SHL.scene.children;cars.length=0;let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  _shm.copy(SHL.cam.matrixWorld).invert().premultiply(SHL.cam.projectionMatrix);const pad=1.5/SHL.half;
+  for(const tr of trains)for(const m of tr.cars){if(!m.visible)continue;_shp.setFromMatrixPosition(m.matrixWorld).applyMatrix4(_shm);
+    if(Math.abs(_shp.x)>1+pad||Math.abs(_shp.y)>1+pad)continue;cars.push(m);
+    x0=Math.min(x0,_shp.x-pad);x1=Math.max(x1,_shp.x+pad);y0=Math.min(y0,_shp.y-pad);y1=Math.max(y1,_shp.y+pad)}
+  const px=v=>Math.max(0,Math.min(n,Math.round((v+1)/2*n))),now=cars.length?[px(x0),px(y0),px(x1),px(y1)]:null,was=SHL.rect;SHL.rect=now;
+  if(!fresh&&!now&&!was)return;
+  const R=fresh?[0,0,n,n]:!now?was:!was?now:[Math.min(now[0],was[0]),Math.min(now[1],was[1]),Math.max(now[2],was[2]),Math.max(now[3],was[3])];
+  if(R[2]<=R[0]||R[3]<=R[1])return;
+  const rt=renderer.getRenderTarget(),ac=renderer.autoClear;renderer.autoClear=false;SHL.busy=true;
+  SHL.mix.scissorTest=true;SHL.mix.scissor.set(R[0],R[1],R[2]-R[0],R[3]-R[1]);
+  renderer.setRenderTarget(SHL.mix);SHL.quad.material.uniforms.t.value=SHL.still.texture;
+  renderer.render(SHL.qs,SHL.qc);if(now)renderer.render(SHL.scene,SHL.cam);
+  cars.length=0;SHL.busy=false;renderer.autoClear=ac;renderer.setRenderTarget(rt)}}
+
 function applyView(){VIEW.zoom=Math.max(ZMIN,Math.min(ZMAX,VIEW.zoom));clampView();
   cam.position.copy(CAM0).addScaledVector(camR,VIEW.px).addScaledVector(camU,VIEW.py).addScaledVector(camF,-60);   // pulled far back so nothing on the big map gets clipped
   if(cam.zoom!==VIEW.zoom){cam.zoom=VIEW.zoom;cam.updateProjectionMatrix()}cam.updateMatrixWorld();followSun()}
@@ -3334,7 +3374,8 @@ function buildCars(sp){
     let left=free.length;types.forEach((t,b)=>{const cnt=b===types.length-1?left:Math.max(1,Math.round(free.length/types.length+rnd(-0.6,0.6)));
       const c=KPAL[t]?pick(KPAL[t]):pick(FREIGHT);for(let k=0;k<cnt&&left>0;k++,left--)plan.push([t,c])})}
   let pi=0;kinds.forEach(k=>{if(k==='F'){const[t,c]=plan[pi++];cars.push(makeWagon(t,c))}else cars.push(makeWagon(k,pick(FREIGHT)))});
-  cars.forEach(c=>{stretchCar(c);mergeMeshes(c);c.traverse(o=>{if(o.isMesh)o.castShadow=false});
+  cars.forEach(c=>{stretchCar(c);mergeMeshes(c);c.traverse(o=>{if(o.isMesh){o.castShadow=false;o.layers.enable(5)}});   // drawn into the moving shadow layer
+
     const sh=new THREE.Mesh(blobGeo,blobMat);sh.rotation.x=-Math.PI/2;sh.position.y=-0.005;sh.scale.x=LX;c.add(sh)});
   // headlight beam on the engine, red tail light on the last car (they show at night)
   const eng=cars[0],beam=new THREE.Mesh(beamGeo,new THREE.MeshBasicMaterial({map:beamTex,color:0xffe7a0,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false}));
@@ -3792,14 +3833,30 @@ const TEMP=[[0,   0xffd2a6,0xfff0e6,0xfff4ec],   // sunrise gold
 const TINT=new THREE.Color(1,1,1);
 function setTemp(t){let i=0;while(i<TEMP.length-2&&t>=TEMP[i+1][0])i++;const a=TEMP[i],b=TEMP[i+1],k=smooth((t-a[0])/(b[0]-a[0]));
   sun.color.copy(a[1]).lerp(b[1],k);hemi.color.copy(a[2]).lerp(b[2],k);TINT.copy(a[3]).lerp(b[3],k)}
+/* where the sun (or the full moon) really is: east is right, north is up, 35 degrees north, higher in summer than in winter */
+const SUNRISE=0.95,SUNSET=0.53,MOONRISE=0.55,MOONSET=0.93,LAT=35*Math.PI/180,_sd=new V3(),_sdShown=new V3();
+let SUNK=1,SUNUP=0.87;
+function placeSun(){
+  const moon=cyc>=0.54&&cyc<0.94,a=moon?MOONRISE:SUNRISE-1,b=moon?MOONSET:SUNSET,t=!moon&&cyc>0.9?cyc-1:cyc,f=Math.max(0,Math.min(1,(t-a)/(b-a)));
+  const T=window.__T!=null?window.__T:dayN+cyc,dec=0.408*Math.cos((T-3)/8*Math.PI*2)*(moon?-1:1);
+  const Hs=Math.acos(-Math.tan(LAT)*Math.tan(dec)),H=(2*f-1)*Hs,cd=Math.cos(dec),sd=Math.sin(dec);
+  const east=-cd*Math.sin(H),north=Math.cos(LAT)*sd-Math.sin(LAT)*cd*Math.cos(H),up=Math.max(0,Math.sin(LAT)*sd+Math.cos(LAT)*cd*Math.cos(H));
+  SUNK=smooth(up/0.22);                                   // its light fades in and out at the horizon
+  SUNUP=Math.sqrt(up*up+0.0625);                          // never quite flat, or shadows would run off the map
+  const h=Math.sqrt(Math.max(0.0001,1-Math.min(1,SUNUP*SUNUP)))/Math.max(0.001,Math.hypot(east,north));SUNUP=Math.min(1,SUNUP);
+  _sd.set(0,SUNUP,0).addScaledVector(_GR.r,east*h).addScaledVector(_GR.u,north*h).normalize();
+  if(_sd.angleTo(_sdShown)>(TIER===2?0.005:0.01)){_sdShown.copy(_sd);sunOff.copy(_sd).multiplyScalar(60);followSun(true)}
+  blobMat.opacity=TIER>0&&SHL.ok?0.13:0.28;
+}
 function updateDayNight(dt){
   cyc+=dt/CYCLE;if(cyc>=1){cyc-=1;dayN++}
   // day 0-.47, dusk .47-.57, night .57-.9, dawn .9-1
   const L=cyc<0.47?1:cyc<0.57?1-smooth((cyc-0.47)/0.1):cyc<0.9?0:smooth((cyc-0.9)/0.1);
   NIGHT=1-L;
   GLOOM=NIGHT*(0.45+0.55*smooth(1-Math.abs(cyc-0.735)/0.1));const B=1-GLOOM;      // a light blue evening, a short dark middle, a light blue morning
-  sun.intensity=0.3+0.44*B;setTemp(cyc);
-  hemi.intensity=0.5+0.28*B;hemi.groundColor.copy(gNight).lerp(gDay,B);
+  placeSun();const I=0.3+0.44*B;sun.intensity=I*SUNK;setTemp(cyc);
+  hemi.intensity=0.5+0.28*B+I*(0.87-SUNK*SUNUP)*0.85;      // a low sun lights the ground less, the sky makes up for it
+  hemi.groundColor.copy(gNight).lerp(gDay,B);
   renderer.setClearColor(_bg.copy(bgNight).lerp(bgDay,B));
   lampMat.emissiveIntensity=0.15+NIGHT*1.4;
   updateTunnels(L);tailMat.emissiveIntensity=NIGHT*1.5;
