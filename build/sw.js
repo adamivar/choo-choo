@@ -1,4 +1,4 @@
-// Choo Choo Hex offline + self-updating. VERSION is filled in by build.py, so every release replaces the old copy.
+// Choo Choo offline + self-updating. VERSION is filled in by build.py, so every release replaces the old copy.
 const CACHE='cch-__VERSION__',FILES=__FILES__;
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE)
   .then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'})))).then(()=>self.skipWaiting())));

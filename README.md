@@ -1,4 +1,4 @@
-# Choo Choo Hex
+# Choo Choo
 
 A toddler train game that runs in the browser and installs to a phone's home screen.
 
