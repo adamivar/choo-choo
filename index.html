@@ -4072,6 +4072,7 @@ renderer.setAnimationLoop(()=>{
   const dots=(x,y,v)=>[-6,0,6].map(d=>`<circle cx="${v?x:x+d}" cy="${v?y+d:y}" r="2.3" fill="${T}"/>`).join('');
   const share=(x,y,s=1)=>`<g transform="translate(${x} ${y}) scale(${s})" fill="none" stroke="#1f6fe0" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M-3.5-3H-7V9H7V-3H3.5M0 4V-10M-4-6.5L0-10.5 4-6.5"/></g>`;
   const plus=(x,y)=>`<g fill="none" stroke="${T}" stroke-width="2" stroke-linecap="round"><rect x="${x-7}" y="${y-7}" width="14" height="14" rx="3.5"/><path d="M${x-3.5} ${y}h7M${x} ${y-3.5}v7"/></g>`;
+  const out=(x,y)=>`<g fill="none" stroke="${T}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M${x-1} ${y-6}h-6v13h13v-6M${x+2} ${y-7}h6v6M${x+7.5} ${y-6.5}l-8 8"/></g>`;
   const txt=(x,y,s,t,o='')=>`<text x="${x}" y="${y}" font-size="${s}" font-family="system-ui,sans-serif" font-weight="600" fill="${T}" ${o}>${t}</text>`;
   const land='<path d="M0 100V70q40-18 80-4t70-8v42z" fill="#8fd56c"/>';
   // a browser bar at the top or bottom of the screen, with one button to tap
@@ -4087,7 +4088,7 @@ renderer.setAnimationLoop(()=>{
   function steps(){
     if(/FBAN|FBAV|FB_IAB|Instagram|Snapchat|TikTok|musical_ly|Line\/|; wv\)/i.test(U))return{sub:'First, open this page in your normal web browser.',list:[
       S(svg(bar(true,ios?'h':'v'),'Dots button at the top'),'Tap the <u>dots</u>','Usually in a top corner.'),
-      S(svg(menu('Open in browser',(x,y)=>`<g fill="none" stroke="${T}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M${x-1} ${y-6}h-6v13h13v-6M${x+2} ${y-7}h6v6M${x+7.5} ${y-6.5}l-8 8"/></g>`),'Menu with Open in browser picked out'),'Tap <u>Open in browser</u>','It may say Chrome or Safari. The next steps show there.')]};
+      S(svg(menu('Open in browser',out),'Menu with Open in browser picked out'),'Tap <u>Open in browser</u>','It may say Chrome or Safari. The next steps show there.')]};
     const last=S(svg(home(),'Home screen with the train icon'),'Tap the <u>train</u> to play!');
     if(ios){const add=S(svg(yes('Add'),'Add button'),'Tap <u>Add</u>'),sh=S(svg(menu('Share',share),'Menu with Share picked out'),'Tap <u>Share</u>');
       if(ipad||/CriOS|FxiOS|EdgiOS/.test(U))return{list:[S(svg(bar(true,'share'),'Share button at the top'),'Tap the <u>Share</u> button','The box with an arrow, near the top.'),addHome,add,last]};
@@ -4097,8 +4098,13 @@ renderer.setAnimationLoop(()=>{
     const inst=S(svg(yes('Install'),'Install button'),'Tap <u>Install</u>','It may say Add.');
     if(/SamsungBrowser/.test(U))return{list:[S(svg(bar(false,'lines'),'Three lines button at the bottom'),'Tap the <u>three lines</u>','In the bottom corner.'),
       S(svg(menu('Add to',plus),'Menu with Add to picked out'),'Tap <u>Add to</u>, then <u>Home screen</u>'),S(svg(yes('Add'),'Add button'),'Tap <u>Add</u>'),last]};
+    // Firefox: links opened from other apps show in a small Firefox window whose menu can't add to the home screen
+    if(/Firefox|Focus|Klar/.test(U))return{list:[S(svg(bar(true,'v'),'Three dots button next to the web address'),'Tap the <u>three dots</u>','Next to the web address, at the top or bottom.'),
+      S(svg(menu('Open in Firefox',out),'Menu with Open in Firefox picked out'),'See <u>Open in Firefox</u>? Tap it','Then tap the three dots again. If it\'s not there, go to step 3.'),
+      S(svg(menu('Add to Home screen',plus),'Menu with Add to Home screen picked out'),'Tap <u>Add to Home screen</u>','It may say Add app, or be under More.'),
+      S(svg(yes('Add'),'Add button'),'Tap <u>Add</u>','If it asks again, tap Add again.'),last]};
     return{list:[S(svg(bar(true,'v'),'Three dots button at the top right'),'Tap the <u>three dots</u>','In the top corner.'),
-      S(svg(menu('Add to Home screen',plus),'Menu with Add to Home screen picked out'),'Tap <u>Add to Home screen</u>','It may say Install app.'),inst,last]}}
+      S(svg(menu('Add to Home screen',plus),'Menu with Add to Home screen picked out'),'Tap <u>Add to Home screen</u>','Or Install app. Not there? Tap Open in Chrome, then try again.'),inst,last]}}
   const close=()=>{try{localStorage.setItem(KEY,'1')}catch(e){}if(box)box.remove();box=null};
   function done(){try{localStorage.setItem(KEY,'1')}catch(e){}if(!box)return;
     box.querySelector('h2').textContent='All done!';box.querySelector('p').textContent='From now on, open the game from here:';
