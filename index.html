@@ -4034,5 +4034,89 @@ renderer.setAnimationLoop(()=>{
 });
 })();
 </script>
+<style>
+#hi{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:max(12px,env(safe-area-inset-top)) 12px max(12px,env(safe-area-inset-bottom));box-sizing:border-box;background:rgba(28,42,18,.55);touch-action:auto;font-family:ui-rounded,"SF Pro Rounded",Nunito,system-ui,sans-serif;color:#23381a}
+#hi *{box-sizing:border-box}
+#hi .card{width:100%;max-width:400px;max-height:100%;display:flex;flex-direction:column;background:#fff8e7;border-radius:26px;overflow:hidden;box-shadow:0 14px 40px rgba(0,0,0,.35)}
+#hi .top{display:flex;gap:14px;align-items:center;padding:18px 18px 12px}
+#hi .top img{width:64px;height:64px;border-radius:15px;flex:none}
+#hi h2{margin:0;font-size:22px;line-height:1.15;text-wrap:balance}
+#hi p{margin:5px 0 0;font-size:15px;line-height:1.35;color:#4c5f40}
+#hi .mid{overflow-y:auto;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;padding:0 14px}
+#hi ol{list-style:none;margin:0;padding:0}
+#hi li{display:flex;gap:14px;align-items:center;padding:10px 0;border-top:2px solid #efe4c8}
+#hi li svg{width:138px;height:92px;flex:none;border-radius:12px;display:block}
+#hi li b{display:block;font-size:13px;color:#a8281f;margin-bottom:2px}
+#hi li span{font-size:17px;line-height:1.3;font-weight:600;min-width:0}
+#hi li small{display:block;font-size:13px;font-weight:400;color:#4c5f40;margin-top:3px}
+#hi .end{padding:12px 14px 16px;display:grid;gap:9px}
+#hi button{font:inherit;font-size:18px;font-weight:700;min-height:52px;border:0;border-radius:16px;cursor:pointer;touch-action:manipulation}
+#hi button:focus-visible{outline:3px solid #2d6cdf;outline-offset:2px}
+#hi .go{background:#c22f26;color:#fff}#hi .no{background:#e4ecd2;color:#23381a}
+#hi .tap{animation:hitap 1.5s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+@keyframes hitap{0%,100%{transform:scale(.98);opacity:1}50%{transform:scale(1.24);opacity:.55}}
+@media (prefers-reduced-motion:reduce){#hi .tap{animation:none}}
+@media (orientation:landscape) and (max-height:520px){#hi .card{max-width:620px}#hi .top{padding:10px 16px 8px}#hi .top img{width:44px;height:44px}#hi .end{grid-auto-flow:column;padding:8px 14px 10px}}
+</style>
+<script>
+/* First visit in a browser: a picture guide for adding the game to the home screen, matched to the phone. */
+(()=>{
+  const U=navigator.userAgent,force=location.hash==='#install',KEY='cch_guide';
+  if(!force){if(matchMedia('(display-mode:standalone),(display-mode:fullscreen)').matches||navigator.standalone)return;
+    try{if(localStorage.getItem(KEY))return}catch(e){}}
+  const ipad=/iPad/.test(U)||(/Macintosh/.test(U)&&navigator.maxTouchPoints>1),ios=ipad||/iPhone|iPod/.test(U),droid=/Android/.test(U);
+  let ask=null,box=null;
+  const T='#23381a',bg='<rect width="150" height="100" fill="#cfe6b4"/>';
+  const svg=(x,l)=>`<svg viewBox="0 0 150 100" role="img" aria-label="${l}">${bg}${x}</svg>`;
+  const tap=(x,y,r=15)=>`<circle class="tap" cx="${x}" cy="${y}" r="${r}" fill="none" stroke="#c22f26" stroke-width="4"/>`;
+  const dots=(x,y,v)=>[-6,0,6].map(d=>`<circle cx="${v?x:x+d}" cy="${v?y+d:y}" r="2.3" fill="${T}"/>`).join('');
+  const share=(x,y,s=1)=>`<g transform="translate(${x} ${y}) scale(${s})" fill="none" stroke="#1f6fe0" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M-3.5-3H-7V9H7V-3H3.5M0 4V-10M-4-6.5L0-10.5 4-6.5"/></g>`;
+  const plus=(x,y)=>`<g fill="none" stroke="${T}" stroke-width="2" stroke-linecap="round"><rect x="${x-7}" y="${y-7}" width="14" height="14" rx="3.5"/><path d="M${x-3.5} ${y}h7M${x} ${y-3.5}v7"/></g>`;
+  const txt=(x,y,s,t,o='')=>`<text x="${x}" y="${y}" font-size="${s}" font-family="system-ui,sans-serif" font-weight="600" fill="${T}" ${o}>${t}</text>`;
+  const land='<path d="M0 100V70q40-18 80-4t70-8v42z" fill="#8fd56c"/>';
+  // a browser bar at the top or bottom of the screen, with one button to tap
+  const bar=(top,btn)=>{const y=top?22:78;return land+`<rect x="0" y="${top?0:56}" width="150" height="44" fill="#fff"/><rect x="10" y="${y-11}" width="${btn==='share-mid'?0:96}" height="22" rx="11" fill="#e9ede2"/>`
+    +(btn==='share-mid'?[22,48,102,128].map(x=>`<rect x="${x-6}" y="${y-6}" width="12" height="12" rx="3" fill="#d5dbca"/>`).join('')+share(75,y)+tap(75,y,17)
+      :txt(20,y+3.6,10,'Choo Choo')+(btn==='share'?share(128,y):btn==='lines'?[-5,0,5].map(d=>`<path d="M121 ${y+d}h14" stroke="${T}" stroke-width="2.4" stroke-linecap="round"/>`).join(''):dots(128,y,btn==='v'))+tap(128,y))};
+  // a menu with one row picked out
+  const menu=(label,icon)=>`<rect x="10" y="-8" width="130" height="122" rx="12" fill="#fff"/><path d="M24 14h64M24 30h82M24 86h70" stroke="#d5dbca" stroke-width="6" stroke-linecap="round"/><rect x="14" y="43" width="122" height="30" rx="8" fill="#ffe08a" stroke="#c22f26" stroke-width="2.5"/>${icon(29,58)}${txt(41,62,12,label,label.length>13?'textLength="90" lengthAdjust="spacingAndGlyphs" style="font-size:'+(label.length>15?9.6:11.5)+'px"':'')}`;
+  const yes=label=>`<rect x="14" y="12" width="122" height="76" rx="12" fill="#fff"/><image href="icon-192.png" x="26" y="22" width="26" height="26"/><path d="M62 30h52M62 41h34" stroke="#d5dbca" stroke-width="6" stroke-linecap="round"/><rect x="76" y="58" width="50" height="22" rx="11" fill="#1f6fe0"/><text x="101" y="73" text-anchor="middle" font-size="11.5" font-weight="700" font-family="system-ui,sans-serif" fill="#fff">${label}</text>${tap(101,69,25)}`;
+  const home=()=>`<rect width="150" height="100" fill="#7fb8e8"/>`+[0,1,2,3,4,5,6,7].map(i=>i===5?'':`<rect x="${14+(i%4)*33}" y="${18+(i>3?38:0)}" width="24" height="24" rx="6" fill="#fff" opacity=".6"/>`).join('')+`<image href="icon-192.png" x="44" y="53" width="30" height="30"/>`+tap(59,68,22);
+  const S=(p,t,s)=>({p,t,s});
+  const addHome=S(svg(menu('Add to Home Screen',plus),'Menu with Add to Home Screen picked out'),'Tap <u>Add to Home Screen</u>','You may need to scroll down.');
+  function steps(){
+    if(/FBAN|FBAV|FB_IAB|Instagram|Snapchat|TikTok|musical_ly|Line\/|; wv\)/i.test(U))return{sub:'First, open this page in your normal web browser.',list:[
+      S(svg(bar(true,ios?'h':'v'),'Dots button at the top'),'Tap the <u>dots</u>','Usually in a top corner.'),
+      S(svg(menu('Open in browser',(x,y)=>`<g fill="none" stroke="${T}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M${x-1} ${y-6}h-6v13h13v-6M${x+2} ${y-7}h6v6M${x+7.5} ${y-6.5}l-8 8"/></g>`),'Menu with Open in browser picked out'),'Tap <u>Open in browser</u>','It may say Chrome or Safari. The next steps show there.')]};
+    const last=S(svg(home(),'Home screen with the train icon'),'Tap the <u>train</u> to play!');
+    if(ios){const add=S(svg(yes('Add'),'Add button'),'Tap <u>Add</u>'),sh=S(svg(menu('Share',share),'Menu with Share picked out'),'Tap <u>Share</u>');
+      if(ipad||/CriOS|FxiOS|EdgiOS/.test(U))return{list:[S(svg(bar(true,'share'),'Share button at the top'),'Tap the <u>Share</u> button','The box with an arrow, near the top.'),addHome,add,last]};
+      const v=+(U.match(/Version\/(\d+)/)||[])[1]||0;
+      return v>=26?{list:[S(svg(bar(false,'h'),'Three dots button at the bottom'),'Tap the <u>three dots</u>','No dots? Tap the box with an arrow, then skip to step 3.'),sh,addHome,add,last]}
+        :{list:[S(svg(bar(false,'share-mid'),'Share button at the bottom'),'Tap the <u>Share</u> button','The box with an arrow.'),addHome,add,last]}}
+    const inst=S(svg(yes('Install'),'Install button'),'Tap <u>Install</u>','It may say Add.');
+    if(/SamsungBrowser/.test(U))return{list:[S(svg(bar(false,'lines'),'Three lines button at the bottom'),'Tap the <u>three lines</u>','In the bottom corner.'),
+      S(svg(menu('Add to',plus),'Menu with Add to picked out'),'Tap <u>Add to</u>, then <u>Home screen</u>'),S(svg(yes('Add'),'Add button'),'Tap <u>Add</u>'),last]};
+    return{list:[S(svg(bar(true,'v'),'Three dots button at the top right'),'Tap the <u>three dots</u>','In the top corner.'),
+      S(svg(menu('Add to Home screen',plus),'Menu with Add to Home screen picked out'),'Tap <u>Add to Home screen</u>','It may say Install app.'),inst,last]}}
+  const close=()=>{try{localStorage.setItem(KEY,'1')}catch(e){}if(box)box.remove();box=null};
+  function done(){try{localStorage.setItem(KEY,'1')}catch(e){}if(!box)return;
+    box.querySelector('h2').textContent='All done!';box.querySelector('p').textContent='From now on, open the game from here:';
+    box.querySelector('ol').innerHTML=`<li>${svg(home(),'Home screen with the train icon')}<span>Tap the train on your home screen<small>It can take a few seconds to show up.</small></span></li>`;
+    const g=box.querySelector('.go');if(g)g.remove();box.querySelector('.no').textContent='Close'}
+  function button(){if(!box||!ask||box.querySelector('.go'))return;const g=document.createElement('button');g.className='go';g.textContent='Add it for me';
+    g.onclick=async()=>{const a=ask;ask=null;if(!a)return;g.disabled=true;try{a.prompt();const r=await a.userChoice;if(r.outcome==='accepted')return done()}catch(e){}g.remove()};
+    box.querySelector('.end').prepend(g)}
+  function show(){const g=steps(),dev=ipad||(droid&&!/Mobile/.test(U))?'tablet':'phone';
+    box=document.createElement('div');box.id='hi';box.setAttribute('role','dialog');box.setAttribute('aria-modal','true');box.setAttribute('aria-labelledby','hih');
+    box.innerHTML=`<div class="card"><div class="top"><img src="icon-192.png" alt=""><div><h2 id="hih">Put this game on your ${dev}</h2><p>${g.sub||'It gets its own button and works without internet.'}</p></div></div><div class="mid"><ol>${g.list.map((s,i)=>`<li>${s.p}<span><b>Step ${i+1}</b>${s.t}${s.s?`<small>${s.s}</small>`:''}</span></li>`).join('')}</ol></div><div class="end"><button class="no">Skip, just play</button></div></div>`;
+    // keep taps and scrolling on the guide away from the game underneath
+    ['pointerdown','pointermove','touchstart','touchmove','wheel','contextmenu'].forEach(n=>box.addEventListener(n,e=>e.stopPropagation(),{passive:true}));
+    box.querySelector('.no').onclick=close;document.body.appendChild(box);button()}
+  addEventListener('beforeinstallprompt',e=>{e.preventDefault();ask=e;button()});
+  addEventListener('appinstalled',done);
+  if(ios||droid||force)setTimeout(show,900);
+})();
+</script>
 </body>
 </html>

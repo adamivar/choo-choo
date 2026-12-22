@@ -13,6 +13,7 @@ rep('<title>Choo Choo Hex</title>','''<title>Choo Choo Hex</title>
 <meta name="apple-mobile-web-app-title" content="Choo Choo"><meta name="theme-color" content="#8a7a68">
 <script>if('serviceWorker'in navigator)addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{
   const up=()=>r.update().catch(()=>{});up();setInterval(up,18e5);document.addEventListener('visibilitychange',()=>{if(!document.hidden)up()})}).catch(()=>{}))</script>''')
+rep('</body>',open(S+'pwa_src/install.html').read()+'</body>')
 os.makedirs(O+'sounds',exist_ok=True)
 open(O+'index.html','w').write(s)
 shutil.copy('/tmp/three128/package/build/three.min.js',O)
