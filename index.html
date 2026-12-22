@@ -3729,14 +3729,21 @@ renderer.domElement.addEventListener('pointerdown',e=>{
   ptrs.set(e.pointerId,st);
   if(c&&(c.track||(c.cliff&&c.conns.size))){        // press and hold to erase
     st.shake=setTimeout(()=>{if(!st.moved)shaking.add(c)},180);
-    st.hold=setTimeout(()=>{stopShake(c);if(!st.moved&&!st.drag&&eraseCell(c)){st.erased=true;checkSpawns()}},650);
+    st.hold=setTimeout(()=>{stopShake(c);if(!st.moved&&!st.drag&&eraseCell(c)){st.erased=true;st.wipe=c}},650);
   }
 });
+// still holding after the first piece is gone: every piece the finger slides over goes too
+function wipe(st,e){setRay(e);
+  const c=cellAt(true);if(!c){if(!cellAt())st.wipe=null;return}      // off the map: don't draw a line back in
+  if(c===st.wipe)return;
+  if(st.wipe)hexLine(st.wipe,c).forEach(eraseCell);else eraseCell(c);
+  st.wipe=c}
 window.addEventListener('pointermove',e=>{
   const st=ptrs.get(e.pointerId);if(!st)return;st.cx=e.clientX;st.cy=e.clientY;
   if(st.gesture){gestureMove();return}
   if(st.pan){VIEW.px-=(e.clientX-st.lx)*K/VIEW.zoom;VIEW.py+=(e.clientY-st.ly)*K/VIEW.zoom;st.lx=e.clientX;st.ly=e.clientY;applyView();return}
-  if(st.train||st.erased||st.stopped)return;
+  if(st.erased){wipe(st,e);return}
+  if(st.train||st.stopped)return;
   if(!st.moved&&Math.hypot(e.clientX-st.dx0,e.clientY-st.dy0)>12){st.moved=true;clearTimeout(st.hold);clearTimeout(st.shake);stopShake(st.start)}
   setRay(e);
   const c=cellAt(true);if(!c||c===st.last)return;
@@ -3753,6 +3760,7 @@ window.addEventListener('pointermove',e=>{
   checkSpawns();
 });
 function up(e){const st=ptrs.get(e.pointerId);ptrs.delete(e.pointerId);hideGhost();if(!st)return;
+  if(st.erased)checkSpawns();                 // new trains wait until the finger is lifted
   if(st.gesture||st.pan){GEST=null;return}
   clearTimeout(st.hold);clearTimeout(st.shake);if(st.start)stopShake(st.start);
   if(!st.train&&!st.drag&&!st.erased&&st.start&&e.type==='pointerup')tap(st.start)}
