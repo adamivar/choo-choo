@@ -1050,6 +1050,7 @@ const sceneVC=seasonize(new THREE.MeshLambertMaterial({vertexColors:true})),scen
 let SWAY_FIELD=null,SWAY_CLIFF=null;
 // the ground: seasonal grass, plus a beach and a quay painted along the coast (smooth sand line, straight quay edges),
 // and cut off along a smooth shoreline so the octagon tiles never show a zig-zag against the sea
+const TILEPX={value:0.03};     // size of one screen pixel in the world
 const groundMat=seasonize(new THREE.MeshLambertMaterial({vertexColors:true}));
 // where the river runs, the flat ground and the hillside are cut away so the 3D channel underneath shows
 const RIVCUT={uRiv:{value:null},uRivB:{value:new THREE.Vector4(0,0,1,1)}};
@@ -1058,9 +1059,9 @@ function riverCut(m,keyName){const base=m.onBeforeCompile;m.onBeforeCompile=sh=>
       .replace('#include <color_fragment>','{vec2 ru=(vWP.xz-uRivB.xy)/uRivB.zw;if(ru.x>0.0&&ru.y>0.0&&ru.x<1.0&&ru.y<1.0&&texture2D(uRiv,ru).r>0.5)discard;}\n#include <color_fragment>')};
   m.customProgramCacheKey=()=>keyName;return m}
 {const base=groundMat.onBeforeCompile;groundMat.onBeforeCompile=sh=>{base(sh);const U=seaMat.uniforms;
-  Object.assign(sh.uniforms,{gP:U.uP,gR:U.uR,gU:U.uU,gBW:U.uBW,gQX:U.uQX,gHY:U.uHY,gTop:U.uTop});
+  Object.assign(sh.uniforms,{gP:U.uP,gR:U.uR,gU:U.uU,gBW:U.uBW,gQX:U.uQX,gHY:U.uHY,gTop:U.uTop,uPx:TILEPX,uGR:{value:new THREE.Vector2(_GR.r.x,_GR.r.z)},uGU:{value:new THREE.Vector2(_GR.u.x,_GR.u.z)}});
   sh.fragmentShader=sh.fragmentShader.replace('#include <common>',`#include <common>
-    uniform vec3 gP,gR,gU;uniform float gBW,gQX,gHY,gTop;
+    uniform vec3 gP,gR,gU;uniform float gBW,gQX,gHY,gTop,uPx;uniform vec2 uGR,uGU;
     float coastXg(float cy){float nat=-gBW+3.0+0.8*sin(cy*0.31+0.7)+0.45*sin(cy*0.77+2.1);
       float a=abs(cy);float k=a<gHY?1.0:(a>gHY+2.5?0.0:1.0-smoothstep(0.0,1.0,(a-gHY)/2.5));return mix(nat,gQX,k);}`)
    .replace('diffuseColor.rgb=col;}',`diffuseColor.rgb=col;}
@@ -1073,7 +1074,13 @@ function riverCut(m,keyName){const base=m.onBeforeCompile;m.onBeforeCompile=sh=>
      c2=mix(c2,vec3(0.557,0.545,0.518)*(1.0-0.15*uWet),qk);
      float hh=fract(sin(dot(floor(vWP.xz*2.5),vec2(12.9898,78.233)))*43758.5453);
      c2=mix(c2,vec3(0.94,0.96,1.0),clamp(uSnow*1.35-hh*0.35,0.0,1.0)*max(sandK,qk));
-     diffuseColor.rgb=c2;}`)}}
+     // the octagon tiles: just a breath of an outline in the grass, fading away as you zoom out
+     {vec2 g=vec2(dot(vWP.xz,uGR),dot(vWP.xz,uGU));vec2 o=abs(g-floor(g/1.6+0.5)*1.6);
+      float e=0.8-max(max(o.x,o.y),(o.x+o.y)*0.7071),lw=max(0.022,0.8*uPx);
+      float ln=1.0-smoothstep(lw*0.5,lw*0.5+max(0.022,uPx),abs(e)),li=smoothstep(0.0,0.03,e)*(1.0-smoothstep(0.03,0.16,e));
+      float k=TILE_K*(1.0-0.6*max(sandK,qk))*clamp(1.25-uPx*11.0,0.35,1.0);
+      c2*=1.0-k*ln;c2+=k*0.3*li*c2;}
+     diffuseColor.rgb=c2;}`).replace(/TILE_K/g,'0.085')}}
 groundMat.customProgramCacheKey=()=>'ground';   // made once TOP is known
 riverCut(groundMat,'groundcut');
 const terMat=riverCut(seasonize(new THREE.MeshLambertMaterial({vertexColors:true})),'tercut');
@@ -4377,6 +4384,7 @@ renderer.setAnimationLoop(()=>{
     p.m.position.y+=dt*0.6;p.m.position.x+=(p.vx+WIND_X*(0.08+0.7*SEASON.uWind.value))*dt;p.m.position.z+=(p.vz+WIND_Z*(0.08+0.7*SEASON.uWind.value))*dt;
     const s=p.s0*(1+p.t*p.g);p.m.scale.set(s,s,s);p.m.material.opacity=0.9*(1-k);
     if(k>=1){scene.remove(p.m);p.m.material.dispose();puffs.splice(i,1)}}
+  TILEPX.value=(cam.right-cam.left)/cam.zoom/(window.innerWidth*renderer.getPixelRatio());
   updateFx();draw();
 });
 })();
