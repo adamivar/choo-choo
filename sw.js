@@ -1,5 +1,5 @@
 // Choo Choo offline + self-updating. VERSION is filled in by build.py, so every release replaces the old copy.
-const CACHE='cch-1021323333',FILES=["./", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable.png", "manifest.webmanifest", "sounds/chuff1.mp3", "sounds/chuff2.mp3", "sounds/chuff3.mp3", "sounds/horn_diesel.mp3", "sounds/roll.wav", "sounds/whistle_bigboy.mp3", "sounds/whistle_steam.mp3", "three.min.js"];
+const CACHE='cch-0b7ae54b41',FILES=["./", "apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable.png", "manifest.webmanifest", "sounds/chuff1.mp3", "sounds/chuff2.mp3", "sounds/chuff3.mp3", "sounds/horn_diesel.mp3", "sounds/roll.wav", "sounds/whistle_bigboy.mp3", "sounds/whistle_steam.mp3", "three.min.js"];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE)
   .then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys()
