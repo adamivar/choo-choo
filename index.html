@@ -3915,21 +3915,33 @@ function link(st,a,b){
 }
 let lastTrainTap=null;
 renderer.domElement.addEventListener('wheel',e=>{e.preventDefault();zoomAt(VIEW.zoom*Math.exp(-e.deltaY*0.0015),e.clientX,e.clientY);applyView()},{passive:false});
+// is the finger on one of the red switch levers? (measured on screen, a bit bigger than it looks)
+const _lvA=new V3(),_lvB=new V3();
+function leverAt(e){const b=renderer.domElement.getBoundingClientRect(),ppu=cam.zoom*b.width/(cam.right-cam.left),x=e.clientX-b.left,y=e.clientY-b.top;
+  const px=v=>{v.project(cam);v.x=(v.x+1)/2*b.width;v.y=(1-v.y)/2*b.height;return v};
+  let best=null,bd=Math.max(17,Math.min(34,0.3*ppu));const under=cellAt(true);
+  for(const c of cells.values()){const l=c.lamp;if(!l||!l.parent||c.conns.size<3)continue;
+    if(Math.abs(c.pos.x-hitP.x)>3||Math.abs(c.pos.z-hitP.z)>3)continue;
+    px(_lvA.copy(l.position));px(l.children[2].children[1].getWorldPosition(_lvB));
+    const dx=_lvB.x-_lvA.x,dy=_lvB.y-_lvA.y,t=Math.max(0,Math.min(1,((x-_lvA.x)*dx+(y-_lvA.y)*dy)/Math.max(1,dx*dx+dy*dy)));
+    let d=Math.hypot(x-_lvA.x-dx*t,y-_lvA.y-dy*t);if(under&&under!==c&&under.track)d*=1.5;       // other track close by keeps most of its own room
+    if(d<bd){bd=d;best=c}}
+  return best}
 renderer.domElement.addEventListener('pointerdown',e=>{
   e.preventDefault();ac();loadSamples();startMusic();startAmbience();setRay(e);
   if(e.pointerType==='mouse'&&(e.button===1||e.button===2)){ptrs.set(e.pointerId,{pan:true,lx:e.clientX,ly:e.clientY});VIEW.follow=null;return}
   // a second finger turns both fingers into a pan/zoom gesture (no drawing)
   if([...ptrs.values()].some(st=>!st.pan)){for(const st of ptrs.values()){clearTimeout(st.hold);clearTimeout(st.shake);if(st.start)stopShake(st.start);st.gesture=true}
     ptrs.set(e.pointerId,{gesture:true,cx:e.clientX,cy:e.clientY});hideGhost();VIEW.follow=null;GEST=null;gestureMove();return}
-  const hits=ray.intersectObjects(trainObjs.filter(o=>o.visible),true);
+  const lever=leverAt(e),hits=lever?[]:ray.intersectObjects(trainObjs.filter(o=>o.visible),true);
   if(hits.length){let o=hits[0].object;while(o&&!o.userData.train)o=o.parent;
     if(o){const tr=o.userData.train;withPan(trPos(tr),()=>hornFor(tr));tr.hop=1;tr.cars[0].updateMatrixWorld();
       const p=tr.cars[0].localToWorld(new V3(0.15,0.6,0));for(let i=0;i<6;i++)puff(p,true);
       const now=performance.now();if(lastTrainTap&&lastTrainTap.tr===tr&&now-lastTrainTap.t<450){followTrain(tr);lastTrainTap=null}else lastTrainTap={tr,t:now}}
     ptrs.set(e.pointerId,{train:true,cx:e.clientX,cy:e.clientY});return}
   const c=cellAt(),st={start:c,last:c,drag:false,note:0,ax:e.clientX,ay:e.clientY,dx0:e.clientX,dy0:e.clientY,cx:e.clientX,cy:e.clientY};
-  ptrs.set(e.pointerId,st);
-  if(c&&(c.track||(c.cliff&&c.conns.size))){        // press and hold to erase
+  st.lever=lever;ptrs.set(e.pointerId,st);
+  if(!lever&&c&&(c.track||(c.cliff&&c.conns.size))){        // press and hold to erase
     st.shake=setTimeout(()=>{if(!st.moved)shaking.add(c)},180);
     st.hold=setTimeout(()=>{stopShake(c);if(!st.moved&&!st.drag&&eraseCell(c)){st.erased=true;st.wipe=c}},650);
   }
@@ -3947,6 +3959,7 @@ window.addEventListener('pointermove',e=>{
   if(st.erased){wipe(st,e);return}
   if(st.train||st.stopped)return;
   if(!st.moved&&Math.hypot(e.clientX-st.dx0,e.clientY-st.dy0)>12){st.moved=true;clearTimeout(st.hold);clearTimeout(st.shake);stopShake(st.start)}
+  if(st.lever&&!st.moved)return;
   setRay(e);
   const c=cellAt(true);if(!c||c===st.last)return;
   if(!st.last){st.last=c;st.start=st.start||c;st.ax=e.clientX;st.ay=e.clientY;return}
@@ -3965,7 +3978,7 @@ function up(e){const st=ptrs.get(e.pointerId);ptrs.delete(e.pointerId);hideGhost
   if(st.erased)checkSpawns();                 // new trains wait until the finger is lifted
   if(st.gesture||st.pan){GEST=null;return}
   clearTimeout(st.hold);clearTimeout(st.shake);if(st.start)stopShake(st.start);
-  if(!st.train&&!st.drag&&!st.erased&&st.start&&e.type==='pointerup')tap(st.start)}
+  if(!st.train&&!st.drag&&!st.erased&&e.type==='pointerup'){if(st.lever&&!st.moved)tap(st.lever);else if(st.start)tap(st.start)}}
 window.addEventListener('pointerup',up);window.addEventListener('pointercancel',up);
 window.addEventListener('contextmenu',e=>e.preventDefault());
 document.addEventListener('gesturestart',e=>e.preventDefault());
