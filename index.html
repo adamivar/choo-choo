@@ -3771,19 +3771,35 @@ document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
 
 /* ---------- day & night ---------- */
 const CYCLE=150;let cyc=0.05,NIGHT=0,GLOOM=0;   // NIGHT: lamps on (dusk to dawn). GLOOM: how dark it looks, only full around midnight
-const cDay=new THREE.Color(0xfff2dc),cMoon=new THREE.Color(0xa9bcff),cDusk=new THREE.Color(0xffa070);
-const hDay=new THREE.Color(0xffffff),hNight=new THREE.Color(0x7088d8),gDay=new THREE.Color(0x9fbf7f),gNight=new THREE.Color(0x34466e);
+const gDay=new THREE.Color(0x9fbf7f),gNight=new THREE.Color(0x34466e);
 const _bg=new THREE.Color(),bgDay=new THREE.Color(0x8a7a68),bgNight=new THREE.Color(0x263556);
 const glowMats=[M(GLASS),M(CREAM),M(0xffe9a0),M(0x1d2433)];glowMats.forEach(m=>m.emissive=new THREE.Color(0xffcf70));
 const smooth=x=>x<=0?0:x>=1?1:x*x*(3-2*x);
+// colour temperature through the day: [time, sunlight, sky light, whole-picture tint]
+const TEMP=[[0,   0xffd2a6,0xfff0e6,0xfff4ec],   // sunrise gold
+            [0.07,0xffe2b8,0xfff6ea,0xfff9f0],   // warm morning
+            [0.20,0xfff8ee,0xf4f9ff,0xf8fbff],   // clear, neutral midday
+            [0.30,0xfff4e0,0xfbfbff,0xfffdf8],
+            [0.41,0xffd9a0,0xfff0dc,0xfff6e6],   // golden late afternoon
+            [0.50,0xffb886,0xffe4d8,0xffece0],   // orange sunset
+            [0.55,0xe4bcd8,0xc4c4fa,0xf4ecfa],   // pink and violet afterglow
+            [0.61,0xa9bcff,0x98acec,0xe4ecff],   // blue hour
+            [0.735,0xa9bcff,0x7088d8,0xeaf0ff],  // moonlight
+            [0.86,0xa9bcff,0x98acec,0xe4ecff],   // blue hour again
+            [0.92,0xdcc0e4,0xc8c8fa,0xf6eefa],   // rosy first light
+            [0.96,0xffc4ac,0xffe4e0,0xfff0ea],
+            [1,   0xffd2a6,0xfff0e6,0xfff4ec]].map(k=>[k[0],...k.slice(1).map(h=>new THREE.Color(h))]);
+const TINT=new THREE.Color(1,1,1);
+function setTemp(t){let i=0;while(i<TEMP.length-2&&t>=TEMP[i+1][0])i++;const a=TEMP[i],b=TEMP[i+1],k=smooth((t-a[0])/(b[0]-a[0]));
+  sun.color.copy(a[1]).lerp(b[1],k);hemi.color.copy(a[2]).lerp(b[2],k);TINT.copy(a[3]).lerp(b[3],k)}
 function updateDayNight(dt){
   cyc+=dt/CYCLE;if(cyc>=1){cyc-=1;dayN++}
   // day 0-.47, dusk .47-.57, night .57-.9, dawn .9-1
   const L=cyc<0.47?1:cyc<0.57?1-smooth((cyc-0.47)/0.1):cyc<0.9?0:smooth((cyc-0.9)/0.1);
-  NIGHT=1-L;const dusk=1-Math.abs(2*L-1);
+  NIGHT=1-L;
   GLOOM=NIGHT*(0.45+0.55*smooth(1-Math.abs(cyc-0.735)/0.1));const B=1-GLOOM;      // a light blue evening, a short dark middle, a light blue morning
-  sun.intensity=0.3+0.44*B;sun.color.copy(cMoon).lerp(cDay,B).lerp(cDusk,dusk*0.6);
-  hemi.intensity=0.5+0.28*B;hemi.color.copy(hNight).lerp(hDay,B);hemi.groundColor.copy(gNight).lerp(gDay,B);
+  sun.intensity=0.3+0.44*B;setTemp(cyc);
+  hemi.intensity=0.5+0.28*B;hemi.groundColor.copy(gNight).lerp(gDay,B);
   renderer.setClearColor(_bg.copy(bgNight).lerp(bgDay,B));
   lampMat.emissiveIntensity=0.15+NIGHT*1.4;
   updateTunnels(L);tailMat.emissiveIntensity=NIGHT*1.5;
@@ -4015,9 +4031,9 @@ window.__wx=()=>Object.assign({name:SEASON_NAMES[wx.day]},wx);
 // Uses three.js's own post-processing: the scene is drawn to an off-screen image, bright things
 // (lamps, windows, headlights, fireflies, sunlit paint) are blurred into a soft glow, then a
 // filmic tone curve, gentle colour grading and a vignette are applied. Off on the slowest tier.
-const GradeShader={uniforms:{tDiffuse:{value:null},night:{value:0},fog:{value:0},cloud:{value:0},res:{value:new THREE.Vector2(1,1)}},
+const GradeShader={uniforms:{tDiffuse:{value:null},night:{value:0},tint:{value:TINT},fog:{value:0},cloud:{value:0},res:{value:new THREE.Vector2(1,1)}},
   vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}',
-  fragmentShader:`uniform sampler2D tDiffuse;uniform float night,fog,cloud;varying vec2 vUv;
+  fragmentShader:`uniform sampler2D tDiffuse;uniform float night,fog,cloud;uniform vec3 tint;varying vec2 vUv;
   vec3 aces(vec3 x){return clamp((x*(2.51*x+0.03))/(x*(2.43*x+0.59)+0.14),0.0,1.0);}
   void main(){vec3 c=texture2D(tDiffuse,vUv).rgb;
     vec3 f=aces(c*1.08);c=mix(c,f,0.3+0.4*night);                                   // filmic highlights, richer darks
@@ -4029,6 +4045,7 @@ const GradeShader={uniforms:{tDiffuse:{value:null},night:{value:0},fog:{value:0}
     c*=mix(shade,lift,smoothstep(0.15,0.75,l));
     float l2=dot(c,vec3(0.299,0.587,0.114));c=mix(c,vec3(l2),cloud*0.3);                          // grey days look greyer
     c=mix(c,mix(vec3(0.72,0.75,0.8),vec3(0.2,0.24,0.32),night),fog*(0.25+0.35*vUv.y));          // mist, thicker towards the back
+    c*=mix(tint,vec3(1.0),0.5*cloud)/dot(tint,vec3(0.3,0.59,0.11));          // time-of-day warmth, weaker under cloud
     vec2 d=vUv-0.5;float v=1.0-dot(d,d)*(0.55+0.5*night);c*=v;             // soft vignette, stronger at night
     gl_FragColor=vec4(c,1.0);}`};
 const fx={on:false,composer:null,bloom:null,grade:null};
@@ -4049,7 +4066,7 @@ function buildFx(){
 }
 function updateFx(){if(!fx.on)return;
   fx.bloom.strength=0.2+0.9*GLOOM;fx.bloom.threshold=0.96-0.38*GLOOM;fx.bloom.radius=0.45+0.2*GLOOM;
-  fx.grade.uniforms.night.value=GLOOM;fx.grade.uniforms.fog.value=wx.fog||0;fx.grade.uniforms.cloud.value=wx.cloud||0;
+  fx.grade.uniforms.night.value=GLOOM;fx.grade.uniforms.tint.value.copy(TINT);fx.grade.uniforms.fog.value=wx.fog||0;fx.grade.uniforms.cloud.value=wx.cloud||0;
   fx.bloom.strength*=1-0.4*(wx.cloud||0)}
 function draw(){if(fx.on)fx.composer.render();else renderer.render(scene,cam)}
 const _fit0=fit;fit=function(){_fit0();if(fx.composer){fx.composer.setPixelRatio(renderer.getPixelRatio());fx.composer.setSize(window.innerWidth,window.innerHeight)}};
