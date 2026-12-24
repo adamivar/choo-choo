@@ -997,6 +997,14 @@ function applyTier(t){
 // Merge a group's meshes so slow phones draw far fewer objects. Plain coloured parts are baked into
 // vertex colours and share one material; glowing or see-through parts keep their own material.
 const vcMat=new THREE.MeshLambertMaterial({vertexColors:true}),vcMatDS=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});
+// daylight only reaches a little way into a tunnel: whatever part of a train is past the mouth gets darker the deeper it is
+const MOUTH_N=6,TUNU={uMo:{value:Array.from({length:MOUTH_N},()=>new THREE.Vector4())},uDay:{value:new THREE.Color(1,1,1)},uHp:{value:Array.from({length:4},()=>new THREE.Vector4())},uHd:{value:Array.from({length:4},()=>new THREE.Vector4())}};
+[vcMat,vcMatDS].forEach(m=>{m.onBeforeCompile=sh=>{sh.uniforms.uMo=TUNU.uMo;
+  sh.vertexShader=sh.vertexShader.replace('#include <common>',`#include <common>\nuniform vec4 uMo[${MOUTH_N}];varying float vDk;`).replace('#include <project_vertex>',`#include <project_vertex>
+    {vec3 wp=(modelMatrix*vec4(transformed,1.0)).xyz;vDk=1.0;
+     for(int i=0;i<${MOUTH_N};i++){vec2 d=wp.xz-uMo[i].xy;float w=dot(d,uMo[i].zw),l=abs(d.x*uMo[i].w-d.y*uMo[i].z);if(w>0.0&&w<5.0&&l<0.9)vDk=min(vDk,0.1+0.9*exp(-w*1.9));}}`);
+  sh.fragmentShader=sh.fragmentShader.replace('#include <common>','#include <common>\nvarying float vDk;').replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=vDk;')};
+  m.customProgramCacheKey=()=>'vcm'});
 const IDENT=new THREE.Matrix4(),_m4=new THREE.Matrix4();
 /* Seasons tint the scenery in its shader: snow settles on upward faces, greens go golden in summer,
    orange/red in autumn, and everything gets a little darker when wet. Trains are never tinted. */
@@ -1082,6 +1090,17 @@ function riverCut(m,keyName){const base=m.onBeforeCompile;m.onBeforeCompile=sh=>
 groundMat.customProgramCacheKey=()=>'ground';   // made once TOP is known
 riverCut(groundMat,'groundcut');
 const terMat=riverCut(seasonize(new THREE.MeshLambertMaterial({vertexColors:true})),'tercut');
+// Tunnels are dug out of the hillside for real. Every triangle near a tunnel mouth knows where it is relative to that mouth
+// (aBore = metres to the side, metres into the hill, how far in the head wall stands) and the cutting in front of the wall is removed,
+// from the picture and from the shadows alike.
+const CUT_W=0.62;
+const BORE_V='attribute vec3 aBore;varying vec3 vBore;\n',BORE_F=`if(vBore.z>0.0&&abs(vBore.x)<${CUT_W}&&vBore.y>-0.6&&vBore.y<vBore.z HIGH)discard;\n`;
+{const base=terMat.onBeforeCompile;terMat.onBeforeCompile=sh=>{base(sh);
+  sh.vertexShader=BORE_V+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvBore=aBore;');
+  sh.fragmentShader='varying vec3 vBore;\n'+sh.fragmentShader.replace('#include <color_fragment>',BORE_F.replace('HIGH','&&vWP.y>'+(TOP+0.004).toFixed(3))+'#include <color_fragment>')}}
+const terDepthMat=new THREE.MeshDepthMaterial({depthPacking:THREE.RGBADepthPacking});
+terDepthMat.onBeforeCompile=sh=>{sh.vertexShader=BORE_V+sh.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nvBore=aBore;');
+  sh.fragmentShader='varying vec3 vBore;\n'+sh.fragmentShader.replace('vec4 diffuseColor = vec4( 1.0 );',BORE_F.replace('HIGH','')+'vec4 diffuseColor = vec4( 1.0 );')};
 /* ---------- leafy trees whose leaves follow the seasons ---------- */
 // kinds: 0 oak (deep green -> russet), 1 maple (-> red), 2 birch (light green -> yellow), 3 cherry (pink blossom in spring)
 // Leaves shrink away in late autumn and grow back in spring, all in the shader; each tree has its own timing.
@@ -1216,7 +1235,7 @@ function addTree(g,c,sway,want){
   for(let k=0;k<6&&!ok;k++){u=rnd(-0.66,0.66);v=rnd(-0.66,0.66);if(Math.abs(u)+Math.abs(v)>0.92)continue;     // corners stay free for diagonal track
     x=_GR.r.x*u+_GR.u.x*v;z=_GR.r.z*u+_GR.u.z*v;const wx=c.pos.x+x,wz=c.pos.z+z;
     if(want&&Math.random()>want(wx,wz))return;
-    ok=waterDist(wx,wz)>0.3&&(!c.cliff||terrainInfo(wx,wz).s>0.85)&&!treeSpots.some(t=>(t[0]-wx)**2+(t[1]-wz)**2<(t[2]+0.24*s)**2)}
+    ok=waterDist(wx,wz)>0.3&&(!c.cliff||terrainInfo(wx,wz).s>1.5)&&!treeSpots.some(t=>(t[0]-wx)**2+(t[1]-wz)**2<(t[2]+0.24*s)**2)}
   if(!ok)return;
   const wide=(leafy?growLeafy(tr):growPine(tr,c.cliff))*s;
   tr.position.set(x,0,z);tr.scale.set(s*rnd(0.95,1.05),s*rnd(0.9,1.12),s*rnd(0.95,1.05));tr.rotation.y=rnd(0,6.28);
@@ -1307,7 +1326,7 @@ function terrainInfo(x,z){const q0=Math.round((x*_GR.r.x+z*_GR.r.z)/OCT_D),r0=Ma
     const w=Math.pow(Math.max(0,1-n/2.7),2);ws+=w;ts+=w*c.terT;if(c.plateau||c.level)pw+=w}
   return{s,top:ws?ts/ws:TOP,pl:ws?pw/ws:0,cell:cl,cn}}
 function terrainH(x,z){const I=terrainInfo(x,z);if(!I.cell)return TOP;
-  const pl=I.pl,s=I.s-vnoise(x*0.9,z*0.9)*(0.26+0.1*pl)-vnoise(x*2.6,z*2.6)*0.08;
+  const pl=I.pl,s=I.s-vnoise(x*0.9,z*0.9)*(0.26-0.1*pl)-vnoise(x*2.6,z*2.6)*0.08;
   if(s<=0)return TOP-0.03;
   const prof=1-Math.pow(1-Math.min(s/0.62,1),2.3);
   const inland=Math.min(1,Math.max(0,(s-0.6)/1.4));
@@ -1326,7 +1345,7 @@ function buildTerrain(){
   const grass=[0x6cb955,0x64b04f,0x77c05e,0x70b552],olive=[0x8a9a5b,0x93a062,0x7f9455],rock=[0x9b8670,0x8f7a64,0xa7927b,0x857260,0x8c7d6c];
   const tri=(a,b,c)=>{va.set(X[a],H[a],Z[a]);vb.set(X[b],H[b],Z[b]);vc.set(X[c],H[c],Z[c]);
     nrm.subVectors(vb,va).cross(vc.clone().sub(va));if(nrm.y<0){const t=b;b=c;c=t;vb.set(X[b],H[b],Z[b]);vc.set(X[c],H[c],Z[c]);nrm.subVectors(vb,va).cross(vc.clone().sub(va))}
-    nrm.normalize();const ny=nrm.y,hh=(H[a]+H[b]+H[c])/3;if(hh<TOP-0.02)return;
+    nrm.normalize();const ny=nrm.y,hh=(H[a]+H[b]+H[c])/3;if(hh<TOP-0.2)return;
     const r=hash3(Math.round(va.x*13),Math.round(va.z*13),1);
     col.setHex(ny>0.86?grass[Math.floor(r*4)]:ny>0.66?olive[Math.floor(r*3)]:rock[Math.floor(r*5)]);
     col.multiplyScalar(0.8+0.2*Math.min(1,(hh-TOP)/0.4));                       // a little darker down at the foot of the slopes
@@ -1334,11 +1353,11 @@ function buildTerrain(){
     const cx=(X[a]+X[b]+X[c])/3,cz=(Z[a]+Z[b]+Z[c])/3;FC.push(terrainInfo(cx,cz).cell)};
   for(let j=0;j<nv-1;j++)for(let i=0;i<nu-1;i++){const a=j*nu+i,b=a+1,c=a+nu,d=c+1;if(!(IN[a]&&IN[b]&&IN[c]&&IN[d]))continue;
     if((i+j)&1){tri(a,b,d);tri(a,d,c)}else{tri(a,b,c);tri(b,d,c)}}
-  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();
-  const m=new THREE.Mesh(g,terMat);m.castShadow=TIER>0;m.receiveShadow=true;m.userData.faceCell=FC;scene.add(m);tiles.push(m);MAP.terrain=m}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.computeVertexNormals();g.setAttribute('aBore',new THREE.BufferAttribute(new Float32Array(P.length),3));
+  const m=new THREE.Mesh(g,terMat);m.customDepthMaterial=terDepthMat;m.castShadow=TIER>0;m.receiveShadow=true;m.userData.faceCell=FC;scene.add(m);tiles.push(m);MAP.terrain=m}
 
 /* ---------- the plateau: a flat-topped grassy mesa, a river along the top and a waterfall into a pond ---------- */
-const PLAT_H=1.75,RIV_LIP=0.1,POND_R=0.85,RIV_DROP=0.055;
+const PLAT_H=1.95,RIV_LIP=0.1,POND_R=0.85,RIV_DROP=0.055;
 // the pond isn't a circle: a lumpy, slightly long shape
 function pondR(a){return POND_R*(1+0.16*Math.sin(2*a+0.7)+0.09*Math.sin(3*a+2.1)+0.05*Math.sin(5*a+0.3))}
 const riverMat=new THREE.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{uT:{value:0},uN:{value:0},uIce:{value:0}},
@@ -1750,7 +1769,7 @@ function groundAt(cx,cy,y){const o=CAM0.clone().addScaledVector(camR,cx).addScal
   buildLanes();
   // little cottages up on the hills; their windows light up at night
   {const roofCols=[0xb5452f,0x7a4a2c,0x3f5f8a,0x9a3a3a],wallCols=[0xf2e6cc,0xe8d8b8,0xf5efe2];
-   const spots=[...cells.values()].filter(c=>c.cliff&&c.depth!=null&&c.depth>0.2&&c.depth<1.3&&!c.level);
+   const spots=[...cells.values()].filter(c=>c.cliff&&c.depth!=null&&!c.plateau&&!c.level&&(s=>s>1.75&&s<4)(terrainInfo(c.pos.x,c.pos.z).s));
    for(let i=0;i<Math.min(spots.length,TIER===0?12:30);i++){
      const c=spots.splice(Math.floor(Math.random()*spots.length),1)[0];
      const hg=new THREE.Group(),w=rnd(0.26,0.34),d=rnd(0.22,0.28),h=0.2;hg.scale.setScalar(1.45);
@@ -1828,7 +1847,7 @@ const _shp=new V3(),_shm=new THREE.Matrix4();
   // which part of the map do the trains touch?
   const n=SHL.mix.width,cars=SHL.scene.children;cars.length=0;let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
   _shm.copy(SHL.cam.matrixWorld).invert().premultiply(SHL.cam.projectionMatrix);const pad=1.5/SHL.half;
-  for(const tr of trains)for(const m of tr.cars){if(!m.visible)continue;_shp.setFromMatrixPosition(m.matrixWorld).applyMatrix4(_shm);
+  for(const tr of trains)for(const m of tr.cars){if(!m.visible||!m.userData.open)continue;_shp.setFromMatrixPosition(m.matrixWorld).applyMatrix4(_shm);
     if(Math.abs(_shp.x)>1+pad||Math.abs(_shp.y)>1+pad)continue;cars.push(m);
     x0=Math.min(x0,_shp.x-pad);x1=Math.max(x1,_shp.x+pad);y0=Math.min(y0,_shp.y-pad);y1=Math.max(y1,_shp.y+pad)}
   const px=v=>Math.max(0,Math.min(n,Math.round((v+1)/2*n))),now=cars.length?[px(x0),px(y0),px(x1),px(y1)]:null,was=SHL.rect;SHL.rect=now;
@@ -2087,6 +2106,8 @@ function makeDeco(c){
   for(const grp of[st,trees])for(const o of grp.children.slice()){const d=waterDist(px+o.position.x,pz+o.position.z);if(d<(grp===trees?0.22:0.1))grp.remove(o)}
   st.position.set(c.pos.x,c.topY,c.pos.z);
   if(c.cliff)st.children.forEach(o=>{o.position.y+=terrainH(c.pos.x+o.position.x,c.pos.z+o.position.z)-c.topY});
+  // boulders near the edge can be dug away when a tunnel comes through
+  if(c.cliff)for(const o of st.children.slice())if(o.isMesh&&terrainInfo(px+o.position.x,pz+o.position.z).s<1.8){st.remove(o);o.position.add(st.position);o.updateMatrixWorld(true);(c.rubble||(c.rubble=[])).push({mesh:o,x:o.position.x,z:o.position.z,r:0.22})}
   if(c.cliff)cliffStatic.add(st);else if(st.children.length)fieldStatic.push([c,st]);
   if(trees.children.length){trees.position.set(c.pos.x,c.topY,c.pos.z);scene.add(trees);c.deco=trees}
 }
@@ -2679,120 +2700,160 @@ function recomputeBridges(fresh){
   return touched;
 }
 function archShape(w,h){const s=new THREE.Shape();s.moveTo(-w,0);s.lineTo(-w,h-w);s.absarc(0,h-w,w,Math.PI,0,true);s.lineTo(w,0);s.lineTo(-w,0);return s}
-const portalGeo=(()=>{const o=archShape(0.47,1.02);const hole=archShape(0.34,0.86);o.holes.push(hole);
-  const g=new THREE.ExtrudeGeometry(o,{depth:1.0,bevelEnabled:false,curveSegments:12});g.translate(0,0,-1.0);return g})();
-const tunFloorGeo=new THREE.PlaneGeometry(0.7,0.48);tunFloorGeo.userData.shared=true;
-const tunShadeGeo=new THREE.PlaneGeometry(0.72,0.6);tunShadeGeo.userData.shared=true;
-const tunShadeMat=new THREE.MeshBasicMaterial({color:0x000000,transparent:true,depthWrite:false,
-  map:(()=>{const cv=document.createElement('canvas');cv.width=8;cv.height=64;const x=cv.getContext('2d');const g=x.createLinearGradient(0,0,0,64);
-    g.addColorStop(0,'rgba(255,255,255,0.95)');g.addColorStop(0.75,'rgba(255,255,255,0.35)');g.addColorStop(1,'rgba(255,255,255,0)');x.fillStyle=g;x.fillRect(0,0,8,64);return new THREE.CanvasTexture(cv)})()});
-const holeGeo=new THREE.ShapeGeometry(archShape(0.35,0.87),12);holeGeo.userData.shared=true;portalGeo.userData.shared=true;
-// Tunnel mouth: a stone arch standing just in front of the hill. The opening is drawn as a "hole" (stencil)
-// so the dark tunnel, its floor and the rails heading inside show through instead of the rock behind it.
-const PORTAL_R=1.02;
-const maskGeo=new THREE.ShapeGeometry(archShape(0.34,0.86),12);maskGeo.userData.shared=true;
-const tunRailGeo=new THREE.BoxGeometry(0.03,0.03,0.5);tunRailGeo.userData.shared=true;
-const tunSleeperGeo=new THREE.BoxGeometry(0.46,0.02,0.07);tunSleeperGeo.userData.shared=true;
-const tunMaskMat=new THREE.MeshBasicMaterial({color:0x120d09,stencilWrite:true,stencilRef:1,stencilFunc:THREE.AlwaysStencilFunc,stencilZPass:THREE.ReplaceStencilOp});
-const inMat=(col,extra)=>new THREE.MeshBasicMaterial(Object.assign({color:col,depthTest:false,depthWrite:false,stencilWrite:true,stencilRef:1,stencilFunc:THREE.EqualStencilFunc},extra||{}));
-const tunFloorMat=inMat(0x3d3026),tunRailMat=inMat(0x8a8f9c),tunSleeperMat=inMat(0x4e3523);
-Object.assign(tunShadeMat,{depthTest:false,stencilWrite:true,stencilRef:1,stencilFunc:THREE.EqualStencilFunc});
-const tunGlowMat=new THREE.MeshBasicMaterial({color:0xffd27a,transparent:true,opacity:0,depthTest:false,depthWrite:false,blending:THREE.AdditiveBlending,
-  stencilWrite:true,stencilRef:1,stencilFunc:THREE.EqualStencilFunc,
-  map:(()=>{const cv=document.createElement('canvas');cv.width=8;cv.height=64;const x=cv.getContext('2d');const g=x.createLinearGradient(0,0,0,64);
-    g.addColorStop(0,'rgba(255,255,255,0.25)');g.addColorStop(1,'rgba(255,255,255,1)');x.fillStyle=g;x.fillRect(0,0,8,64);return new THREE.CanvasTexture(cv)})()});
-const _wc=new THREE.Color(0xffd27a);
-function updateTunnels(L){
-  const dim=0.35+0.65*L;
-  for(const c of cells.values()){if(!c.portalFx||!c.portalFx.length)continue;
-    for(const f of c.portalFx){
-      let gl=0;
-      for(const tr of trains){if(!tr.P)continue;for(const i of[0,tr.n-1]){const p=tr.P[i];if(!p)continue;
-        const d=Math.hypot(p.x-f.pos.x,p.z-f.pos.z);if(d<1.9)gl=Math.max(gl,1-d/1.9)}}
-      f.glow+=(gl-f.glow)*0.2;const k=f.glow;
-      f.fm.color.setHex(0x3d3026).multiplyScalar(dim).lerp(_wc,k*0.45);
-      f.rm.color.setHex(0x8a8f9c).multiplyScalar(dim).lerp(_wc,k*0.6);
-      f.sm.color.setHex(0x4e3523).multiplyScalar(dim).lerp(_wc,k*0.3);
-      f.gm.opacity=k*0.55;
-    }}
-}
-const lanternPostGeo=new THREE.CylinderGeometry(0.018,0.022,0.44,6);lanternPostGeo.userData.shared=true;
 const lanternGeo=new THREE.SphereGeometry(0.06,8,6);lanternGeo.userData.shared=true;
-/* ---------- tunnel portal designs ---------- */
-// Every tunnel picks one of five looks (fixed per spot, so it never changes when track is redrawn).
-const PD={};
-function facadeGeo(w,h,depth){const o=new THREE.Shape();o.moveTo(-w,0);o.lineTo(w,0);o.lineTo(w,h);o.lineTo(-w,h);o.lineTo(-w,0);
-  o.holes.push(archShape(0.345,0.865));const g=new THREE.ExtrudeGeometry(o,{depth,bevelEnabled:false,curveSegments:12});g.translate(0,0,-depth+0.03);g.userData.shared=true;return g}
-const sharedBox=(w,h,d)=>{const k='b'+w+'_'+h+'_'+d;return PD[k]||(PD[k]=Object.assign(new THREE.BoxGeometry(w,h,d),{userData:{shared:true}}))};
-const sharedCyl=(rt,rb,h,n)=>{const k='c'+rt+'_'+rb+'_'+h+'_'+n;return PD[k]||(PD[k]=Object.assign(new THREE.CylinderGeometry(rt,rb,h,n),{userData:{shared:true}}))};
-function partAt(p,geo,col,x,y,z,ry,rz,rx){const m=new THREE.Mesh(geo,typeof col==='number'?M(col):col);m.position.set(x,y,z);
-  if(ry)m.rotation.y=ry;if(rz)m.rotation.z=rz;if(rx)m.rotation.x=rx;m.castShadow=true;p.add(m);return m}
+/* ---------- tunnels: a cutting into the hillside, a head wall, and a lined bore that follows the real underground route ---------- */
+const BORE_W=0.34,BORE_H=0.86;       // half width and height of the opening
+const partAt=(p,w,h,d,col,x,y,z,ry,rz,rx)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),typeof col==='number'?M(col):col);m.position.set(x,y,z);m.rotation.set(rx||0,ry||0,rz||0);m.castShadow=true;p.add(m);return m};
+// Where a tunnel goes into the hill: walk in from the edge of the tile until there's enough hill overhead, and put the head wall there.
+const _mouths=new Map();
+function mouthAt(c,e){const k=c.k+'_'+e;if(_mouths.has(k))return _mouths.get(k);
+  const m=mid(c,e).setY(TOP),dir=c.pos.clone().sub(m).setY(0).normalize(),sx=-dir.z,sz=dir.x;       // side = to the left, looking in
+  const row=(w,hw)=>{let lo=9,hi=0;for(let i=-4;i<=4;i++){const u=hw*i/4,h=terrainH(m.x+dir.x*w+sx*u,m.z+dir.z*w+sz*u)-TOP;lo=Math.min(lo,h);hi=Math.max(hi,h)}return[lo,hi]};
+  const NEED=BORE_H+0.17,cover=w=>Math.min(row(w,0.42)[0],row(w+0.15,0.42)[0],row(w+0.35,0.42)[0],row(w+0.7,0.42)[0]);
+  let wall=1.15,ok=false;for(let w=0.08;w<=1.75;w+=0.04)if(cover(w)>=NEED){wall=w;ok=true;break}      // ok = the hill is thick enough here for a tunnel
+  const H=Math.max(1.16,Math.min(1.95,Math.max(row(wall,CUT_W)[1],row(wall+0.1,CUT_W)[1])+0.08));
+  // if only a thin sliver of hill would be left standing beside the cutting, that goes too
+  const hh=(u,w)=>terrainH(m.x+dir.x*w+sx*u,m.z+dir.z*w+sz*u)-TOP,wide=[-1,1].map(sd=>{let far=0,near=0;for(let w=0;w<=wall;w+=0.1){near=Math.max(near,hh(sd*CUT_W,w));far=Math.max(far,hh(sd*1.12,w))}return near>0.1&&far<0.45?1.12:CUT_W});
+  // houses and lanes up there stay where they are: no digging under their front garden
+  if(ok)for(const t of TOWN.taken){const dx=t[0]-m.x,dz=t[1]-m.z,u=dx*sx+dz*sz,w=dx*dir.x+dz*dir.z;if(w>-0.5&&w<wall+t[2]*0.8&&Math.abs(u)<CUT_W+0.1+t[2]*0.8){ok=false;break}}
+  const M0={c,e,ok,wide,m,dir,sx,sz,wall,H,deep:wall+1.0};_mouths.set(k,M0);return M0}
+// open (or close) the hillside at a mouth
+function digHill(c,e,on){const t=MAP.terrain;if(!t)return;const A=t.geometry.attributes.aBore,P=t.geometry.attributes.position.array,B=A.array,Q=mouthAt(c,e);
+  const cx=Q.m.x+Q.dir.x*0.4,cz=Q.m.z+Q.dir.z*0.4;
+  for(let i=0;i<P.length;i+=9){if(Math.abs(P[i]-cx)>2||Math.abs(P[i+2]-cz)>2)continue;
+    let u0=9,u1=-9,w0=9,w1=-9;const uw=[];
+    for(let k=0;k<3;k++){const dx=P[i+k*3]-Q.m.x,dz=P[i+k*3+2]-Q.m.z,u=dx*Q.sx+dz*Q.sz,w=dx*Q.dir.x+dz*Q.dir.z;uw.push(u,w);u0=Math.min(u0,u);u1=Math.max(u1,u);w0=Math.min(w0,w);w1=Math.max(w1,w)}
+    if(u1<-Q.wide[0]||u0>Q.wide[1]||w1<-0.6||w0>Q.wall)continue;
+    for(let k=0;k<3;k++){B[i+k*3]=uw[k*2]*CUT_W/Q.wide[uw[k*2]<0?0:1];B[i+k*3+1]=uw[k*2+1];B[i+k*3+2]=on?Q.wall:0}}
+  A.needsUpdate=true}
+// stones and bushes of the hill that stood where the cutting is now
+function clearCutting(c,e){if(!rubbleMesh)return;const Q=mouthAt(c,e),pos=rubbleMesh.geometry.attributes.position;
+  for(let f=-1;f<NDIR;f++){const n=f<0?c:nb(c,f);if(!n||!n.rubble)continue;
+    n.rubble=n.rubble.filter(b=>{const dx=b.x-Q.m.x,dz=b.z-Q.m.z,u=dx*Q.sx+dz*Q.sz,w=dx*Q.dir.x+dz*Q.dir.z;
+      if(Math.abs(u)>Q.wide[u<0?0:1]+0.1+b.r||w<-0.7||w>Q.wall+0.25)return true;
+      for(let i=b.v0;i<b.v0+b.n;i++)pos.setXYZ(i,b.x,-2,b.z);pos.needsUpdate=true;return false})}}
+// the inside of a tunnel is lit by the daylight that reaches in from its mouth and by the headlight of a train, nothing else
+const boreMat=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.DoubleSide});
+boreMat.onBeforeCompile=sh=>{sh.uniforms.uDay=TUNU.uDay;sh.uniforms.uHp=TUNU.uHp;sh.uniforms.uHd=TUNU.uHd;
+  sh.vertexShader='attribute float aDep;varying float vDep;varying vec3 vWp;\n'+sh.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nvDep=aDep;vWp=(modelMatrix*vec4(transformed,1.0)).xyz;');
+  sh.fragmentShader='varying float vDep;varying vec3 vWp;uniform vec3 uDay;uniform vec4 uHp[4],uHd[4];\n'+sh.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    {vec3 L=uDay*0.8*exp(-max(vDep,0.0)*1.9)+0.015;
+     for(int i=0;i<4;i++){if(uHp[i].w<=0.0)continue;vec3 d=vWp-uHp[i].xyz;float r=length(d);float f=smoothstep(-0.15,0.5,dot(d,uHd[i].xyz)/max(r,0.01));L+=vec3(1.0,0.82,0.5)*uHp[i].w*f*1.5/(1.0+0.9*r*r);}
+     diffuseColor.rgb*=min(L,vec3(1.35));}`)};
+const LINING=[[0x8d8378,0x7d7469],[0x9a5a45,0x874c39],[0x6d4c33,0x59402b],[0x9da2a8,0x90959b]];
+function boreGeo(Q,path,from,to,rev,style){const P=[],C=[],D=[],c0=new THREE.Color(),ring=[],N=9;
+  for(const sd of[-1,1])if(sd<0)ring.push([-BORE_W,0]);
+  for(let i=0;i<=N;i++){const a=Math.PI*(1-i/N);ring.push([Math.cos(a)*BORE_W,BORE_H-BORE_W+Math.sin(a)*BORE_W])}ring.push([BORE_W,0]);
+  const at=(x,o,y)=>[x.p.x-x.t.z*o,x.p.y+y,x.p.z+x.t.x*o];
+  const st=d=>{const q=pathAt(path,rev?path.len-d:d);return{p:q.p.clone(),t:q.t.clone().multiplyScalar(rev?-1:1),d:d-from}};
+  const quad=(a,b,c,d,col,k,da,db)=>{c0.setHex(col).multiplyScalar(k);[[a,da],[b,db],[c,db],[a,da],[c,db],[d,da]].forEach(([v,x])=>{P.push(...v);C.push(c0.r,c0.g,c0.b);D.push(x)})};
+  let a=st(from),n=0;
+  for(let d=from;d<to-0.01;n++){const nd=Math.min(to,d+(d<from+3?0.17:0.5)),b=st(nd);
+    for(let i=0;i<ring.length-1;i++){const[x0,y0]=ring[i],[x1,y1]=ring[i+1],ny=(y0+y1)/2/BORE_H,sh=(1-0.35*ny)*((i*7+n*(i%2?5:3))%4===0?0.88:1);      // courses of stone, darker towards the roof
+      quad(at(a,x0,y0),at(b,x0,y0),at(b,x1,y1),at(a,x1,y1),LINING[style][(n+i)&1],sh,a.d,b.d)}
+    quad(at(a,-BORE_W,0.004),at(b,-BORE_W,0.004),at(b,BORE_W,0.004),at(a,BORE_W,0.004),0x7a6a58,1,a.d,b.d);
+    quad(at(a,-0.28,0.014),at(b,-0.28,0.014),at(b,0.28,0.014),at(a,0.28,0.014),0xb79f7c,1,a.d,b.d);
+    if(d<from+5)for(const o of[-0.12,0.12]){const w=0.026;quad(at(a,o-w,0.118),at(b,o-w,0.118),at(b,o+w,0.118),at(a,o+w,0.118),0xb9bec9,1,a.d,b.d);
+      for(const x of[-w,w])quad(at(a,o+x,0.05),at(b,o+x,0.05),at(b,o+x,0.118),at(a,o+x,0.118),0x7b808c,1,a.d,b.d)}
+    a=b;d=nd}
+  for(let d=from+0.1;d<Math.min(to,from+4);d+=0.2){const x=st(d-0.045),y=st(d+0.045);quad(at(x,-0.24,0.06),at(y,-0.24,0.06),at(y,0.24,0.06),at(x,0.24,0.06),0x8a5a36,1,x.d,y.d);
+    quad(at(x,-0.24,0.012),at(x,0.24,0.012),at(x,0.24,0.06),at(x,-0.24,0.06),0x6b4529,1,x.d,x.d)}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(P,3));g.setAttribute('color',new THREE.Float32BufferAttribute(C,3));g.setAttribute('aDep',new THREE.Float32BufferAttribute(D,1));return g}
+function archShape(w,h,o){const s=o||new THREE.Path();s.moveTo(-w,0);s.lineTo(-w,h-w);s.absarc(0,h-w,w,Math.PI,0,true);s.lineTo(w,0);s.lineTo(-w,0);return s}
+// what the head wall and the walls of the cutting are made of (fixed per spot)
 const PORTAL_STYLES=[
-  // 0: classic stone arch with a ring of chunky voussoir blocks and a keystone
-  p=>{const st=new THREE.Mesh(portalGeo,archMat);st.castShadow=true;p.add(st);
-    const N=9;for(let i=0;i<N;i++){const a=Math.PI*(i+0.5)/N,r=0.405;
-      partAt(p,sharedBox(0.1,0.16,0.07),i%2?0x8d8277:0x9e9286,Math.cos(a)*r,0.62+Math.sin(a)*r,0.03,0,a-Math.PI/2)}
-    partAt(p,sharedBox(0.14,0.13,0.09),0xb3a894,0,1.06,0.035);
-    [-0.405,0.405].forEach(x=>partAt(p,sharedBox(0.16,0.62,0.06),0x857a6f,x,0.31,0.02));
-    return{lanterns:[-0.56,0.56]}},
-  // 1: red brick portal with a cream cornice and a little date plaque
-  p=>{p.add(new THREE.Mesh(portalGeo,archMat));
-    const f=new THREE.Mesh(PD.brick||(PD.brick=facadeGeo(0.62,1.18,0.12)),M(0xa9573f));f.castShadow=true;p.add(f);
-    partAt(p,sharedBox(1.38,0.1,0.18),0xe4d6b8,0,1.22,0.02);
-    partAt(p,sharedBox(1.3,0.06,0.15),0xe4d6b8,0,1.13,0.01);
-    partAt(p,sharedBox(0.26,0.1,0.03),0xe4d6b8,0,0.99,0.04);
-    for(let i=0;i<7;i++)partAt(p,sharedBox(0.13,0.02,0.02),0x8a4430,-0.5+(i%2)*0.07+(i>3?0.84:0),0.12+0.15*(i%4),0.045);   // a few darker bricks
-    [-0.66,0.66].forEach(x=>partAt(p,sharedBox(0.12,1.28,0.2),0x96503b,x,0.64,0));
-    return{lanterns:[-0.8,0.8]}},
-  // 2: wooden mine-style portal: posts, a big lintel and corner braces
-  p=>{p.add(new THREE.Mesh(portalGeo,archMat));
-    const f=new THREE.Mesh(PD.plank||(PD.plank=facadeGeo(0.48,0.98,0.06)),M(0x4f3524));p.add(f);
-    [-0.44,0.44].forEach(x=>{partAt(p,sharedBox(0.12,1.02,0.12),0x7a5232,x,0.51,0.06);
-      partAt(p,sharedBox(0.07,0.38,0.07),0x8a5e3a,x*0.72,0.83,0.1,0,x<0?-0.8:0.8)});
-    partAt(p,sharedBox(1.22,0.14,0.16),0x8a5e3a,0,1.06,0.06);
-    [-0.5,0.5].forEach(x=>partAt(p,sharedCyl(0.025,0.025,0.03,8),0x3a3d45,x,1.06,0.15,0,0,Math.PI/2));   // bolts
-    return{lanterns:[-0.44],hang:true}},
-  // 3: modern concrete portal with a sloped hood and wing walls
-  p=>{p.add(new THREE.Mesh(portalGeo,archMat));
-    const f=new THREE.Mesh(PD.conc||(PD.conc=facadeGeo(0.58,1.05,0.1)),M(0xb9bdc2));f.castShadow=true;p.add(f);
-    partAt(p,sharedBox(1.3,0.08,0.5),0xa6abb2,0,1.1,0.16,0,0,-0.28);
-    [-1,1].forEach(sd=>{partAt(p,sharedBox(0.42,0.3,0.07),0xaeb3b9,sd*0.72,0.15,-0.06,sd*0.95).userData={keep:true,lump:0.24};
-      for(let i=0;i<4;i++)partAt(p,sharedBox(0.06,0.06,0.02),i%2?0x222222:0xffc21a,sd*0.395,0.04+0.07*i,0.045)});   // hazard stripes on the jambs
-    partAt(p,sharedBox(0.22,0.05,0.07),0x5a5e66,0,1.0,0.07);partAt(p,sharedBox(0.18,0.025,0.05),lampMat,0,0.97,0.07);   // floodlight over the mouth
-    return{lanterns:[]}},
-];
-function portalStyle(c,e){const h=((c.q*73856093)^(c.r*19349663)^(e*83492791))>>>0;return h%PORTAL_STYLES.length}
-function addPortal(c,g,e){
-  const n=mid(c,e).sub(c.pos).setY(0).normalize();
-  const p=new THREE.Group();
-  const PR=mid(c,e).setY(TOP).distanceTo(c.pos)+0.155;p.position.set(c.pos.x+n.x*PR,TOP-0.01,c.pos.z+n.z*PR);p.rotation.y=Math.atan2(n.x,n.z);
-  // a lump of rock behind every portal so it always looks set into the cliff, even where the cliff is low
-  const rk='rock'+c.k+'_'+e;
-  if(!PD[rk]){const rg=makeRockGeo(1.25);rg.translate(0,0.625,0);rg.scale(1.0,0.78,0.75);rg.userData.shared=true;PD[rk]=rg}
-  const mound=new THREE.Mesh(PD[rk],rockMat);mound.userData={keep:true,lump:0.98,mouth:p.position};mound.position.set(0,-0.02,-1.05);mound.castShadow=true;mound.receiveShadow=true;p.add(mound);
-  // rocky shoulders either side bury the edges of the portal front
-  [-1,1].forEach(sd=>{const k2=rk+'s'+sd;
-    if(!PD[k2]){const rg=makeRockGeo(0.75);rg.translate(0,0.375,0);rg.scale(0.36,1,0.42);rg.userData.shared=true;PD[k2]=rg}
-    const sh=new THREE.Mesh(PD[k2],rockMat);sh.userData={keep:true,lump:0.31};sh.position.set(sd*0.84,-0.02,-0.3);sh.castShadow=true;sh.receiveShadow=true;p.add(sh)});
-  const look=PORTAL_STYLES[window.__portal!=null?window.__portal:portalStyle(c,e)](p);
-  const inner=new THREE.Group();inner.userData.keep=true;
-  const add=(geo,mat,order,x,y,z,rx)=>{const m=new THREE.Mesh(geo,mat);m.position.set(x,y,z);if(rx)m.rotation.x=rx;m.renderOrder=order;inner.add(m);return m};
-  // each tunnel gets its own copies of the inside colours so a passing train can light it up
-  const fm=tunFloorMat.clone(),rm=tunRailMat.clone(),sm=tunSleeperMat.clone(),gm=tunGlowMat.clone();c.mats.push(fm,rm,sm,gm);
-  add(maskGeo,tunMaskMat,1,0,0,0.004);
-  add(tunFloorGeo,fm,2,0,0.012,-0.24,-Math.PI/2);
-  [-0.06,-0.2,-0.34].forEach(z=>add(tunSleeperGeo,sm,3,0,0.04,z));
-  [-0.12,0.12].forEach(x=>add(tunRailGeo,rm,4,x,0.09,-0.25));
-  add(tunShadeGeo,tunShadeMat,5,0,0.2,-0.2,-Math.PI/2);
-  add(tunShadeGeo,gm,6,0,0.15,-0.2,-Math.PI/2);
-  p.updateMatrixWorld(true);
-  c.portalFx.push({pos:new V3(c.pos.x+n.x*0.85,TOP,c.pos.z+n.z*0.85),fm,rm,sm,gm,glow:0});
-  look.lanterns.forEach(x=>{const post=new THREE.Mesh(lanternPostGeo,M(0x3a3d45));post.position.set(x,0.22,0.06);
-    const lt=new THREE.Mesh(lanternGeo,lampMat);lt.position.set(x,0.47,0.06);p.add(post,lt);lightPool(p,x,0.04,0.3,1.2)});
-  if(look.hang){partAt(p,sharedCyl(0.008,0.008,0.16,4),0x3a3d45,0.3,0.92,0.14);const lt=new THREE.Mesh(lanternGeo,lampMat);lt.position.set(0.3,0.82,0.14);p.add(lt);lightPool(p,0.3,0.04,0.35,1.1)}
-  if(!look.lanterns.length&&!look.hang)lightPool(p,0,0.04,0.35,1.3);
-  p.add(inner);g.add(p);
+  // 0: dressed stone with a ring of wedge blocks and a keystone
+  {wall:0x9c9185,cope:0xb3a894,front(p,H){const N=9;for(let i=0;i<N;i++){const a=Math.PI*(i+0.5)/N,q=0.41;partAt(p,0.1,0.16,0.07,i%2?0x82776c:0xa99d90,Math.cos(a)*q,0.52+Math.sin(a)*q,0.075,0,a-Math.PI/2)}
+     partAt(p,0.13,0.18,0.1,0xb9ae9b,0,0.955,0.08);[-0.41,0.41].forEach(x=>{for(let i=0;i<4;i++)partAt(p,i%2?0.13:0.17,0.12,0.06,i%2?0x82776c:0xa99d90,x,0.065+i*0.128,0.07)});
+     for(let i=0;i<9;i++)partAt(p,rnd(0.12,0.2),0.07,0.02,pick([0x8c8176,0xaaa094]),rnd(-0.52,0.52),rnd(1.02,Math.max(1.03,H-0.1)),0.062)}},
+  // 1: red brick with a cream cornice
+  {wall:0xa9573f,cope:0xe4d6b8,front(p,H){const N=13;for(let i=0;i<N;i++){const a=Math.PI*(i+0.5)/N;partAt(p,0.075,0.12,0.05,i%2?0x8a4430:0xbf6a50,Math.cos(a)*0.4,0.52+Math.sin(a)*0.4,0.07,0,a-Math.PI/2)}
+     for(let y=0.08;y<H-0.12;y+=0.13)for(let k=0;k<4;k++){const x=rnd(-0.58,0.58);if(Math.abs(x)>0.48||y>1.02)partAt(p,0.11,0.045,0.02,pick([0x8a4430,0xb9654c,0x96503b]),x,y,0.062)}
+     partAt(p,0.24,0.09,0.03,0xe4d6b8,0,Math.min(H-0.1,1.03),0.07)}},
+  // 2: timber: posts, a heavy lintel and planks
+  {wall:0x6b4a31,cope:0x8a5e3a,front(p,H){for(let x=-0.6;x<=0.61;x+=0.12)if(Math.abs(x)>0.4)partAt(p,0.105,H-0.06,0.03,pick([0x73502f,0x64452b,0x7d5936]),x,(H-0.06)/2,0.07);
+     for(let y=0.98;y<H-0.08;y+=0.12)partAt(p,1.26,0.1,0.03,pick([0x73502f,0x64452b,0x7d5936]),0,y,0.075);
+     [-0.42,0.42].forEach(x=>{partAt(p,0.12,0.98,0.12,0x7a5232,x,0.49,0.1);partAt(p,0.07,0.34,0.07,0x8a5e3a,x*0.76,0.82,0.11,0,x<0?-0.8:0.8)});partAt(p,1.12,0.13,0.14,0x8a5e3a,0,1.0,0.11)}},
+  // 3: concrete with a hood and hazard stripes
+  {wall:0xb4b8bd,cope:0xa1a6ad,front(p,H){partAt(p,0.98,0.07,0.26,0xa1a6ad,0,0.95,0.16,0,0,0.16);[-1,1].forEach(sd=>{for(let i=0;i<4;i++)partAt(p,0.07,0.07,0.02,i%2?0x222222:0xffc21a,sd*0.395,0.05+0.08*i,0.07)});
+     for(const x of[-0.5,0.5])partAt(p,0.015,H-0.1,0.01,0x9ba0a7,x,H/2,0.062)}}];
+const portalStyle=(c,e)=>window.__portal!=null?window.__portal:(((c.q*73856093)^(c.r*19349663)^(e*83492791))>>>0)%PORTAL_STYLES.length;
+function addMouth(c,g,e){const Q=mouthAt(c,e),sty=portalStyle(c,e),S=PORTAL_STYLES[sty],T=c.tun;
+  digHill(c,e,true);clearCutting(c,e);clearDeco(c);
+  // head wall
+  const p=new THREE.Group();p.position.set(Q.m.x+Q.dir.x*Q.wall,TOP,Q.m.z+Q.dir.z*Q.wall);p.rotation.y=Math.atan2(-Q.dir.x,-Q.dir.z);
+  const hw=CUT_W+0.07,o=new THREE.Shape(),W0=Q.wide,hEnd=i=>{const sd=i?1:-1;let h=0;for(const w of[0,0.1])h=Math.max(h,terrainH(Q.m.x+Q.dir.x*(Q.wall+w)+Q.sx*sd*W0[i],Q.m.z+Q.dir.z*(Q.wall+w)+Q.sz*sd*W0[i])-TOP);return Math.min(Q.H,h+0.12)};
+  // (seen from the front, the side to the left looking in is +x here)
+  const xl=W0[0]>CUT_W?W0[0]+0.05:0,xr=W0[1]>CUT_W?W0[1]+0.05:0,flip=Math.sign(Q.sx*Math.cos(p.rotation.y)-Q.sz*Math.sin(p.rotation.y))||1,A0=flip>0?[xl,0]:[xr,1],A1=flip>0?[xr,1]:[xl,0];
+  o.moveTo(-(A0[0]||hw),0);o.lineTo(A1[0]||hw,0);if(A1[0])o.lineTo(A1[0],hEnd(A1[1]));o.lineTo(hw,Q.H);o.lineTo(-hw,Q.H);if(A0[0])o.lineTo(-A0[0],hEnd(A0[1]));o.lineTo(-(A0[0]||hw),0);o.holes.push(archShape(BORE_W,BORE_H));
+  const fg=new THREE.ExtrudeGeometry(o,{depth:0.12,bevelEnabled:false,curveSegments:10});fg.translate(0,0,-0.06);const f=new THREE.Mesh(fg,M(S.wall));f.castShadow=true;p.add(f);
+  partAt(p,hw*2+0.08,0.07,0.2,S.cope,0,Q.H+0.02,0.01);S.front(p,Q.H);
+  // a lantern on a bracket either side, and the light it throws on the ground
+  for(const x of[-0.54,0.54]){partAt(p,0.02,0.02,0.1,0x3a3d45,x,0.8,0.1);const lt=new THREE.Mesh(lanternGeo,lampMat);lt.scale.setScalar(0.72);lt.position.set(x,0.75,0.14);p.add(lt)}
+  lightPool(p,0,0.03,0.32,1.25);g.add(p);
+  // the cutting: gravel floor and retaining walls that follow the slope
+  const at=(u,w,y)=>[Q.m.x+Q.dir.x*w+Q.sx*u,TOP+y,Q.m.z+Q.dir.z*w+Q.sz*u],hAt=(u,w)=>Math.max(terrainH(Q.m.x+Q.dir.x*w+Q.sx*u,Q.m.z+Q.dir.z*w+Q.sz*u),terrainH(Q.m.x+Q.dir.x*w+Q.sx*u*1.2,Q.m.z+Q.dir.z*w+Q.sz*u*1.2))-TOP;
+  const mesh=(P,col)=>{if(!P.length)return;const b=new THREE.BufferGeometry();b.setAttribute('position',new THREE.Float32BufferAttribute(P,3));b.computeVertexNormals();const m=new THREE.Mesh(b,M(col));m.castShadow=true;g.add(m)};
+  const F=[],W=[],K=[],q=(L,a,b,c2,d)=>L.push(...a,...b,...c2,...a,...c2,...d);
+  // (corner order below makes every face point the right way: up, or in towards the track)
+  let w0=0;while(w0>-0.5&&(hAt(Q.wide[1],w0)>0||hAt(-Q.wide[0],w0)>0||hAt(0,w0)>0))w0-=0.05;
+  {const nw=Math.ceil((Q.wall+0.1)/0.1),du=CUT_W/4;for(let i=-3;i<nw;i++)for(let j=-8;j<8;j++){const a=i*0.1,b=Math.min(Q.wall,a+0.1),u=j*du;if(u<-Q.wide[0]-0.01||u+du>Q.wide[1]+0.01)continue;      // gravel only where the hill used to be
+    if([-0.15,0.05,0.25].some(k=>terrainH(Q.m.x+Q.dir.x*(a+k)+Q.sx*(u+du/2),Q.m.z+Q.dir.z*(a+k)+Q.sz*(u+du/2))>TOP-0.02))q(F,at(u,a,0.005),at(u+du,a,0.005),at(u+du,b,0.005),at(u,b,0.005))}}
+  for(const sd of[-1,1]){const T0=0.09,CW=Q.wide[sd<0?0:1],n=Math.max(2,Math.ceil((Q.wall-w0)/0.13));
+    const hs=[];for(let i=0;i<=n;i++){const w=w0+(Q.wall-w0)*i/n,h=hAt(sd*CW,w);hs.push(h>0.03?Math.min(Q.H,h+0.06):0)}
+    for(let i=1;i<n;i++)if(hs[i]&&hs[i-1]&&hs[i+1])hs[i]=(hs[i-1]+hs[i]*2+hs[i+1])/4+0.015;         // one even slope along the top
+    for(let i=0;i<n;i++){const wa=w0+(Q.wall-w0)*i/n,wb=w0+(Q.wall-w0)*(i+1)/n,ha=hs[i],hb=hs[i+1];if(ha+hb<0.08)continue;
+      const u=sd*CW,v=sd*(CW+T0),box=(a,b,c2,d)=>sd<0?q(W,a,b,c2,d):q(W,d,c2,b,a);
+      box(at(u,wa,0),at(u,wb,0),at(u,wb,hb),at(u,wa,ha));                                     // face towards the track
+      if(ha&&(i===0||!hs[i-1]))box(at(v,wa,0),at(u,wa,0),at(u,wa,ha),at(v,wa,ha));             // end facing out
+      sd<0?q(K,at(v,wa,ha),at(u,wa,ha),at(u,wb,hb),at(v,wb,hb)):q(K,at(u,wa,ha),at(v,wa,ha),at(v,wb,hb),at(u,wb,hb));
+      box(at(v,wb,Math.max(0,hb-0.3)),at(v,wa,Math.max(0,ha-0.3)),at(v,wa,ha),at(v,wb,hb))}}
+  mesh(F,0xb5a27c);mesh(W,S.wall);mesh(K,S.cope);
+  // open-air track up to the wall, then the lined bore with its own track, all the way along the route
+  addCurve(c,g,Q.m.clone(),null,Q.m.clone().addScaledVector(Q.dir,Q.wall+0.05),false);
+  if(T){const end=T.path.pass?T.path.len/2:Math.min(T.path.out,14),b=new THREE.Mesh(boreGeo(Q,T.path,Q.wall,end,T.rev,sty),boreMat);b.userData.keep=true;c.geos.push(b.geometry);g.add(b)}
 }
+/* ---------- where tunnels go underground ---------- */
+// a route is a line of points every 10 cm: p = where, with a slope if it has to dive under something
+function finishPath(pts,o){const P=[pts[0].clone()];let acc=0;const ds=0.1;
+  for(let i=1;i<pts.length;i++){const a=pts[i-1],b=pts[i],L=a.distanceTo(b);if(L<1e-5)continue;let t=ds-acc;while(t<=L){P.push(a.clone().lerp(b,t/L));t+=ds}acc=L-(t-ds)}
+  return Object.assign({P,len:(P.length-1)*ds,ds},o)}
+const _pa={p:new V3(),t:new V3()};
+function pathAt(path,s){const N=path.P.length-1,x=Math.max(0,Math.min(N-1e-4,s/path.ds)),i=Math.floor(x),P=path.P;
+  _pa.p.lerpVectors(P[i],P[i+1],x-i);const a=P[Math.max(0,i-1)],b=P[Math.min(N,i+2)];_pa.t.subVectors(b,a).normalize();return _pa}
+function bend(A,dA,B,dB){const L=A.distanceTo(B),k=L*0.38,p1=A.clone().addScaledVector(dA,k),p2=B.clone().addScaledVector(dB,-k),out=[],n=Math.max(6,Math.ceil(L/0.15));
+  for(let i=0;i<=n;i++){const t=i/n,u=1-t;out.push(A.clone().multiplyScalar(u*u*u).addScaledVector(p1,3*u*u*t).addScaledVector(p2,3*u*t*t).addScaledVector(B,t*t*t))}return out}
+const allPaths=()=>{const S=new Set();for(const c of cells.values())if(c.cliff&&c.tun)S.add(c.tun.path);return S};
+const _sm=x=>{x=Math.max(0,Math.min(1,x));return x*x*(3-2*x)};
+// can a tunnel be dug along this line? (enough rock overhead, no hairpins, and well clear of the other tunnels)
+function digOK(path,s0,s1,others){const P=path.P,st=3;let pt=null;
+  for(let i=Math.round(s0/path.ds);i<=Math.round(s1/path.ds)&&i<P.length;i+=st){const p=P[i];
+    if(i+st<P.length){const t=P[i+st].clone().sub(p).setY(0).normalize();if(pt&&t.dot(pt)<Math.cos(st*path.ds/0.8))return false;pt=t}
+    const I=terrainInfo(p.x,p.z);if(I.cell&&I.cn<OCT_A+0.5||!path.pass&&i*path.ds<path.out-0.8){if(terrainH(p.x,p.z)-p.y<BORE_H+0.1)return false}
+    for(const o of others)for(let k=0;k<o.P.length&&k*o.ds<(o.out||o.len);k+=4){const q=o.P[k];if(Math.abs(q.x-p.x)<0.8&&Math.abs(q.z-p.z)<0.8&&Math.hypot(q.x-p.x,q.z-p.z)<0.8&&Math.abs(q.y-p.y)<BORE_H+0.1)return false}}
+  return true}
+function dive(path,d,s0,back){if(!d)return path;for(let i=0;i<path.P.length;i++){const s=i*path.ds;path.P[i].y=TOP-d*_sm((s-s0)/(2.2*d))*(back?_sm((path.len-back-s)/(2.2*d)):1)}return path}
+// the way out of the valley: under the hills to the edge of the map
+let _rim=null;
+function rim(){if(_rim)return _rim;_rim=[];for(const c of cells.values())if(c.cliff)for(const e of[0,2,4,6]){let n=nb(c,e);if(n)continue;const d=hexToWorld(DIRS[e][0],DIRS[e][1]).setY(0).normalize();
+    if(MAP.shoreSet&&MAP.shoreSet.has(key(c.q+DIRS[e][0],c.r+DIRS[e][1])))continue;_rim.push({p:c.pos.clone().setY(TOP).addScaledVector(d,OCT_A+0.5),d})}return _rim}
+function routeOut(c,e){const Q=mouthAt(c,e),others=allPaths(),A=Q.m.clone().addScaledVector(Q.dir,Q.deep);
+  const L=rim().map(r=>{const v=r.p.clone().sub(A).setY(0),l=v.length();v.normalize();const a=Math.acos(Math.max(-1,Math.min(1,v.dot(Q.dir)))),b=Math.acos(Math.max(-1,Math.min(1,v.dot(r.d))));return{r,l,k:l+a*a*3+b*b*3,a,b}}).filter(x=>x.l>0.8&&x.a<2&&x.b<2).sort((x,y)=>x.k-y.k).slice(0,40);
+  for(const d of[0,1.3,2.5])for(const x of L){const pts=[Q.m.clone(),...bend(A,Q.dir,x.r.p,x.r.d)],l0=pts.reduce((s,p,i)=>i?s+p.distanceTo(pts[i-1]):0,0);pts.push(x.r.p.clone().addScaledVector(x.r.d,18));
+    const path=dive(finishPath(pts,{out:l0,pass:false}),d,Q.deep);if(digOK(path,Q.deep,l0,others))return path}
+  const pts=[Q.m.clone(),A.clone(),A.clone().addScaledVector(Q.dir,30)];return dive(finishPath(pts,{out:9,pass:false,poor:true}),2.5,Q.deep)}       // straight down and under everything
+function ensureTun(c){if(!c.cliff||!c.conns.size)return;if(c.tun&&c.conns.has(c.tun.e))return;const e=[...c.conns][0];
+  if(c.pass){const a=c===c.pass.a;c.tun={e,path:c.pass.path,rev:!a}}else c.tun={e,path:routeOut(c,e),rev:false}}
+// daylight, headlights, and which mouths have a train near them
+function updateTunnels(){
+  {const d=TUNU.uDay.value,a=sun.intensity*0.5,b=hemi.intensity*0.75;d.setRGB(sun.color.r*a+hemi.color.r*b,sun.color.g*a+hemi.color.g*b,sun.color.b*a+hemi.color.b*b)}
+  let n=0,h=0;const Mo=TUNU.uMo.value,Hp=TUNU.uHp.value,Hd=TUNU.uHd.value;
+  for(const c of cells.values()){if(!c.cliff||!c.tun||n>=MOUTH_N)continue;const Q=mouthAt(c,c.tun.e),x=Q.m.x+Q.dir.x*Q.wall,z=Q.m.z+Q.dir.z*Q.wall;let near=false;
+    for(const tr of trains){if(!tr.P)continue;for(let i=0;i<tr.n;i++){const p=tr.P[i];if(!p||Math.abs(p.x-x)>5||Math.abs(p.z-z)>5)continue;const d=Math.hypot(p.x-x,p.z-z);if(d<3)near=true;
+        if((i===0||i===tr.n-1)&&d<5&&h<4){const t=tr.TG[i],f=i===0?1:-1;if((i===0)!==(tr.dir>0))continue;       // the lamp at the end that leads
+          Hp[h].set(p.x+t.x*0.42*f,p.y+0.24,p.z+t.z*0.42*f,0.55+0.45*GLOOM);Hd[h].set(t.x*f,0,t.z*f,0);h++}}}
+    if(near)Mo[n++].set(x,z,Q.dir.x,Q.dir.z)}
+  for(;n<MOUTH_N;n++)Mo[n].set(0,0,0,0);for(;h<4;h++)Hp[h].w=0}
 function pairsFor(c){
   const cs=[...c.conns].sort((a,b)=>a-b);
   // only gentle routes are ever drawn or driven; anything sharper is left as two dead ends
@@ -2859,22 +2920,11 @@ function clearRubble(c){const P=trackPts(c);if(!P.length||!rubbleMesh)return;con
   for(let e=-1;e<NDIR;e++){const n=e<0?c:nb(c,e);if(!n||!n.rubble)continue;
     n.rubble=n.rubble.filter(b=>{if(!P.some(p=>Math.hypot(p.x-b.x,p.z-b.z)<b.r+TRAIN_W))return true;
       for(let i=b.v0;i<b.v0+b.n;i++)pos.setXYZ(i,b.x,-2,b.z);pos.needsUpdate=true;return false})}}
-// the big rocks beside and behind each tunnel mouth shrink, or go, where a track passes by
-let rocksDirty=false;const _rk=new V3();
-function fitPortalRocks(){rocksDirty=false;
-  for(const c of cells.values()){if(!c.cliff||!c.conns.size||!c.trackGroup)continue;
-    const P=[];for(let x=-2;x<=2;x++)for(let y=-2;y<=2;y++){const n=cells.get(key(c.q+x,c.r+y));if(n&&!n.cliff&&n.conns.size)P.push(...trackPts(n))}
-    c.trackGroup.updateMatrixWorld(true);
-    c.trackGroup.traverse(o=>{const L=o.userData.lump;if(!L)return;_rk.setFromMatrixPosition(o.matrixWorld);let d=9;const m=o.userData.mouth;
-      for(const p of P){if(m&&Math.hypot(p.x-m.x,p.z-m.z)<0.75)continue;d=Math.min(d,Math.hypot(p.x-_rk.x,p.z-_rk.z))}
-      const k=Math.min(1,(d-TRAIN_W)/L);o.visible=k>0.4;o.scale.setScalar(Math.max(0.4,k))})}
-  dirtyShadows()}
 function rebuildTrack(c){
   if(c.trackGroup){scene.remove(c.trackGroup);c.geos.forEach(g=>g.dispose());c.geos=[]}
-  (c.mats||[]).forEach(m=>m.dispose());c.mats=[];c.portalFx=[];
-  const g=new THREE.Group();c.trackGroup=g;
+    const g=new THREE.Group();c.trackGroup=g;
   const cs=[...c.conns];
-  if(c.cliff){cs.forEach(e=>{addPortal(c,g,e);const m=mid(c,e),o=m.clone().sub(c.pos).setY(0).normalize();addCurve(c,g,m,null,c.pos.clone().addScaledVector(o,m.clone().setY(TOP).distanceTo(c.pos)+0.165).setY(TOP),false)})}
+  if(c.cliff){if(cs.length){ensureTun(c);cs.forEach(e=>addMouth(c,g,e))}else if(c.tun){digHill(c,c.tun.e,false);c.tun=null}}
   else if(cs.length===0){addCurve(c,g,c.pos.clone().lerp(mid(c,5),0.72),null,c.pos.clone().lerp(mid(c,2),0.72),false)}
   else if(cs.length===1){addCurve(c,g,mid(c,cs[0]),null,stopPt(c,cs[0]),true,u=>segHeight(c,cs[0],null,u))}
   else if(c.bridge){
@@ -2903,7 +2953,7 @@ function rebuildTrack(c){
     for(const e of cs)if(!used.has(e))addCurve(c,g,mid(c,e),null,stopPt(c,e),true,u=>segHeight(c,e,null,u));   // stub with a bumper
     if(isSw)addLever(c,g,cs);
   }
-  if(!c.cliff)clearRubble(c);rocksDirty=true;
+  if(!c.cliff)clearRubble(c);
   const merged=mergeMeshes(g,true);c.geos=c.geos.filter(x=>!x.userData.gone).concat(merged);
   g.position.y=c.dropY||0;
   scene.add(g);dirtyShadows(40);
@@ -2948,7 +2998,7 @@ function wetPortal(c,e){const R=MAP.river;if(!R)return false;const k=c.k+'_'+e;i
     if(!wet&&back<=0.5)for(let i=0;i<R.field.length;i+=2)if(Math.hypot(x-R.field[i].x,z-R.field[i].z)<R.hw[i]+0.06){wet=true;break}}
   _wetP.set(k,wet);return wet}
 function gentle(c,e){
-  if(c.cliff){if(c.conns.has(e))return true;if(c.conns.size||wetPortal(c,e))return false;   // one tunnel per rock tile, never in the water…
+  if(c.cliff){if(c.conns.has(e))return true;if(c.conns.size||wetPortal(c,e)||!mouthAt(c,e).ok)return false;   // one tunnel per rock tile, never in the water…
     const P=portalPos(c,e);                                                     // …and never right next to another tunnel mouth
     for(const o of cells.values())if(o!==c&&o.cliff&&o.conns.size&&o.pos.distanceTo(c.pos)<4.5)for(const f of o.conns){const Q=portalPos(o,f),gap=Q.distanceTo(P);
       if(gap<1.25)return false;
@@ -3560,33 +3610,31 @@ function makeSeg(c,aE,bE,A,C,B){
   for(let i=1;i<=12;i++){const q=qPt(A,C,B,i/12);L+=p.distanceTo(q);p=q}
   s.len=Math.max(L,0.01);return s;
 }
-const TUN=9;
-// a straight tunnel right through the plateau: from the face of cell b (entered going direction d) to the far side
-function findPass(b,d){let x=b;
-  const free=n=>n&&!n.cliff&&!n.water;
-  for(let k=0;k<7;k++){const n=nb(x,d);if(!n)break;if(n.plateau){x=n;continue}
-    if(free(n)&&(x!==b?gentle(x,d):false)&&gentle(n,opp(d)))return[x,d,n];break}
-  // straight through is no good (the waterfall, another tunnel…): bend a little to the nearest good spot
-  const A=mid(b,opp(d)),D=b.pos.clone().sub(A).setY(0).normalize();let best=null,bs=1e9;
+// A tunnel right through the plateau: from the face of cell b (entered going direction d) out of the far side. It is one smooth line
+// under the hill. If straight ahead is no good (the waterfall, another tunnel…) it curves to the nearest good spot.
+function findPass(b,d){const free=n=>n&&!n.cliff&&!n.water,Q=mouthAt(b,opp(d)),A=Q.m.clone().addScaledVector(Q.dir,Q.deep),others=allPaths(),L=[];
   for(const c of MAP.plateau){if(c===b||c.conns.size)continue;
-    for(const f of[d,(d+1)%NDIR,(d+NDIR-1)%NDIR]){const n=nb(c,f);if(!free(n))continue;
-      const v=mid(c,f).sub(A).setY(0),L=v.length(),F=mid(c,f).sub(c.pos).setY(0).normalize();v.normalize();
-      const a=Math.acos(Math.min(1,v.dot(D))),g=Math.acos(Math.min(1,v.dot(F)));if(L<1.6||a>0.62||g>0.62)continue;
-      const sc=a*3+g*2+L*0.15;if(sc<bs&&gentle(c,f)&&gentle(n,opp(f))){bs=sc;best=[c,f,n]}}}
-  return best}
-function makePass(b,d){const g=findPass(b,d);if(!g)return null;const[x,f,n]=g;
-  const P={a:b,ea:opp(d),b:x,eb:f};x.conns.add(f);n.conns.add(opp(f));b.pass=x.pass=P;
+    for(let i=-2;i<=2;i++){const f=(d+i+NDIR)%NDIR,n=nb(c,f);if(!free(n))continue;
+      const m=mid(c,f).setY(TOP),v=m.clone().sub(Q.m),l=v.length();if(l<1.8||l>16)continue;v.normalize();
+      const F=m.clone().sub(c.pos).setY(0).normalize(),a=Math.acos(Math.min(1,v.dot(Q.dir))),g=Math.acos(Math.max(-1,Math.min(1,v.dot(F))));if(a>0.75||g>0.95)continue;
+      L.push({c,f,n,k:a*4+g*2.5+l*0.15})}}
+  L.sort((x,y)=>x.k-y.k);
+  for(const dp of[0,1.3])for(const x of L){if(!gentle(x.c,x.f)||!gentle(x.n,opp(x.f)))continue;const R=mouthAt(x.c,x.f),B=R.m.clone().addScaledVector(R.dir,R.deep);
+    if(B.distanceTo(A)<0.5||B.clone().sub(A).dot(Q.dir)<0.2)continue;
+    let path=finishPath([Q.m.clone(),...bend(A,Q.dir,B,R.dir.clone().negate()),R.m.clone()],{pass:true});if(dp&&path.len<Q.deep+R.deep+5.5*dp)continue;
+    path=dive(path,dp,Q.deep,R.deep);if(digOK(path,Q.deep,path.len-R.deep,others))return[x.c,x.f,x.n,path]}
+  return null}
+function makePass(b,d){const g=findPass(b,d);if(!g)return null;const[x,f,n,path]=g;
+  const P={a:b,ea:opp(d),b:x,eb:f,path};x.conns.add(f);n.conns.add(opp(f));b.pass=x.pass=P;b.tun=x.tun=null;
   if(!n.track){n.track=true;clearDeco(n)}rumble();
   return[x,n]}
+// s runs along the train's own way through; rev = it goes along the route backwards
+function pathSeg(c,aE,bE,path,rev){return{c,aE,bE,path,rev,len:path.len,s0:0,tunnel:true,A:path.P[0],B:path.P[path.P.length-1],C:null}}
 function passSeg(n,entry,forward){const P=n.pass,fromA=n===P.a&&entry===P.ea,o=fromA?P.b:P.a,oe=fromA?P.eb:P.ea;
-  const A=mid(n,entry).setY(TOP),B=mid(o,oe).setY(TOP);
-  const s=forward?makeSeg(o,entry,oe,A,null,B):makeSeg(o,oe,entry,B,null,A);
+  const s=forward?pathSeg(o,entry,oe,P.path,!fromA):pathSeg(o,oe,entry,P.path,fromA);
   if(forward){s.cA=n;s.cB=o}else{s.cA=o;s.cB=n}
-  s.tunnel=true;s.thru=true;return s}
-function tunnelSeg(c,e,inward){
-  const m=mid(c,e),d=c.pos.clone().sub(m).setY(0).normalize(),deep=m.clone().addScaledVector(d,TUN);
-  const s=inward?makeSeg(c,e,null,m,null,deep):makeSeg(c,null,e,deep,null,m);s.tunnel=true;return s;
-}
+  s.thru=true;return s}
+function tunnelSeg(c,e,inward){ensureTun(c);const p=c.tun.path;return inward?pathSeg(c,e,null,p,false):pathSeg(c,null,e,p,true)}
 function chooseExit(c,entry){
   if(c.bridge){const pr=c.bridge.top.includes(entry)?c.bridge.top:c.bridge.bot;return pr[0]===entry?pr[1]:pr[0]}
   const opts=[...c.conns].filter(e=>e!==entry&&ad(e,entry)>=GOOD);
@@ -3639,19 +3687,16 @@ function refreshTrains(){
       if(ex!=null){const n=makeSeg(F.c,ex,F.bE,mid(F.c,ex),F.c.pos,mid(F.c,F.bE));n.s0=F.s0+F.len-n.len;tr.segs[0]=n}}
   }
 }
+// Trains that have left the valley are still out there: about half the time one of them comes back, otherwise it's a new one.
+const AWAY=[];
 function spawnTrain(c,e){
-  const sp=trainSpec();
-  const seg=tunnelSeg(c,e,false);seg.s0=0;
-  // the train starts deep in the tunnel and creeps toward the mouth for a few seconds:
-  // a muffled horn and a growing rumble, the tunnel lights up, then it rolls out
-  const dur=rnd(2.6,3.6),deep=2.2;
-  const tr=Object.assign(sp,{id:++TRAIN_ID,chuffT:0,lastSeg:[],segs:[seg],dir:1,head:seg.len-deep,cars:buildCars(sp),puff:0,age:0,hop:0,wait:0,bumpCd:0,pos:[],
-    emerge:dur,creep:(deep-0.85)/dur});
-  tr.cars.forEach(m=>{m.userData.train=tr;m.visible=false;scene.add(m);trainObjs.push(m)});
+  let sp,cars;if(AWAY.length&&Math.random()<0.5){const w=AWAY.splice(ri(0,AWAY.length-1),1)[0];sp=w.sp;cars=w.cars}else{sp=trainSpec();cars=buildCars(sp)}
+  const seg=tunnelSeg(c,e,false),out=Math.min(seg.path.out,2+sp.speed*5.5);
+  // it comes in from beyond the edge of the map, under the hill (a slow train is already part of the way, so nobody waits too long)
+  const tr=Object.assign({},sp,{spec:sp,id:++TRAIN_ID,chuffT:0,lastSeg:[],segs:[seg],dir:1,head:seg.len-out,cars,puff:0,age:0,hop:0,wait:0,bumpCd:0,pos:[],v:sp.speed,arr:{from:out,p:mid(c,e)}});
+  tr.cars.forEach(m=>{m.userData.train=tr;m.visible=false;m.userData.open=false;scene.add(m);trainObjs.push(m)});
   trains.push(tr);
-  const pp=mid(c,e);
-  tr.emDur=dur;tr.emPan=pp;
-  withPan(pp,()=>approachRumble(dur));
+  withPan(tr.arr.p,()=>approachRumble(out/Math.max(0.8,sp.speed)));
 }
 /* Each train has its own looping "wheels on rails" recording (a freight train rolling over a bridge,
    Prague, by Peter Cusack, public domain: aporee_57077_65286). Its loudness follows how much of the train is
@@ -3665,9 +3710,9 @@ function updateRoll(tr){
     src.start(a.currentTime,Math.random()*5);tr.roll={src,f,g,p};
   }
   const t=a.currentTime,R=tr.roll,moving=tr.wait<=0;
-  let vis=0;tr.cars.forEach(m=>{if(m.visible)vis++});
+  let vis=0;tr.cars.forEach(m=>{if(m.userData.open)vis++});
   let vol,cut;
-  if(tr.emerge>0){const k=1-tr.emerge/tr.emDur;vol=0.03+0.27*k*k;cut=350+900*k}      // getting louder inside the tunnel
+  if(tr.arr){const k=tr.arr.k||0;vol=0.03+0.27*k*k;cut=350+900*k}      // getting louder as it comes through the hill
   else{vol=moving?0.3+0.2*vis/tr.n:0.02;cut=vis?5000:600}
   vol*=Math.min(1.2,0.55+0.35*(tr.v??tr.speed))/Math.sqrt(Math.max(1,trains.length*0.6))*distVol(tr.P&&tr.P[tr.n>>1]);
   R.g.gain.setTargetAtTime(vol,t,0.15);R.f.frequency.setTargetAtTime(cut,t,0.2);
@@ -3675,6 +3720,7 @@ function updateRoll(tr){
   if(R.p){const mid=tr.P&&tr.P[tr.n>>1];if(mid)R.p.pan.setTargetAtTime(panAt(mid),t,0.1)}
 }
 function stopRoll(tr){const R=tr.roll;if(!R)return;const t=AC.currentTime;R.g.gain.setTargetAtTime(0,t,0.25);R.src.stop(t+1.2);tr.roll=null}
+function leaveMap(tr){AWAY.push({sp:tr.spec,cars:tr.cars});if(AWAY.length>4)AWAY.shift();removeTrain(tr)}
 function removeTrain(tr){
   stopRoll(tr);
   withPan(trPos(tr),tunnelWhoosh);
@@ -3687,31 +3733,33 @@ function sample(tr,s,i){i=i||0;
   let seg=tr.segs[tr.segs.length-1];
   for(const g of tr.segs){if(s<=g.s0+g.len){seg=g;break}}
   const u=Math.min(1,Math.max(0,(s-seg.s0)/seg.len));
-  let depth=0;
-  if(seg.thru)depth=Math.min(s-seg.s0,seg.s0+seg.len-s);else if(seg.tunnel)depth=seg.aE!=null?(s-seg.s0):(seg.s0+seg.len-s);
   if(!tr.P)tr.P=[],tr.TG=[];if(!tr.P[i])tr.P[i]=new V3(),tr.TG[i]=new V3();
-  const p=qPtTo(tr.P[i],seg.A,seg.C,seg.B,u);let pitch=0;
+  const p=tr.P[i];let pitch=0;
+  if(seg.path){const d=Math.max(0,Math.min(seg.len,s-seg.s0)),x=seg.rev?seg.len-d:d,q=pathAt(seg.path,x),t=tr.TG[i];p.copy(q.p);t.copy(q.t);if(seg.rev)t.negate();
+    pitch=Math.asin(Math.max(-1,Math.min(1,t.y)));t.y=0;t.normalize();
+    // how far in from the nearest mouth, and whether it has left the map altogether
+    SMP.p=p;SMP.t=t;SMP.in=seg.path.pass?Math.min(x,seg.path.len-x):x;SMP.gone=!seg.path.pass&&x>seg.path.out+0.5;SMP.seg=seg;SMP.pitch=pitch;return SMP}
+  qPtTo(p,seg.A,seg.C,seg.B,u);
   if(!seg.tunnel){p.y=TOP+segHeight(seg.c,seg.aE,seg.bE,u);
     const u0=Math.max(0,u-0.03),u1=Math.min(1,u+0.03);
     pitch=Math.atan((segHeight(seg.c,seg.aE,seg.bE,u1)-segHeight(seg.c,seg.aE,seg.bE,u0))/((u1-u0)*seg.len))}
-  SMP.p=p;SMP.t=qTanTo(tr.TG[i],seg.A,seg.C,seg.B,u);SMP.depth=depth;SMP.seg=seg;SMP.pitch=pitch;return SMP;
+  SMP.p=p;SMP.t=qTanTo(tr.TG[i],seg.A,seg.C,seg.B,u);SMP.in=0;SMP.gone=false;SMP.seg=seg;SMP.pitch=pitch;return SMP;
 }
 function updateTrain(tr,dt){
   tr.age+=dt;tr.bumpCd-=dt;
-  if(tr.emerge>0){tr.emerge-=dt;tr.head+=tr.creep*dt;
-    const k=1-Math.max(0,tr.emerge)/tr.emDur;
-    // far-off horn first, then a closer one, chuffing building up for steam trains
-    if(!tr.h1&&k>0.15){tr.h1=1;withPan(tr.emPan,()=>softly(0.25,true,()=>hornFor(tr)))}
-    if(!tr.h2&&k>0.62){tr.h2=1;withPan(tr.emPan,()=>softly(0.6,true,()=>hornFor(tr)))}
-    if(tr.T.steam){tr.chuffT-=dt;if(tr.chuffT<0){tr.chuffT=0.24/tr.speed;withPan(tr.emPan,()=>softly(0.15+0.7*k*k,true,()=>chuff(0.09,tr.kind==='bigboy'?0.75:1)))}}
-    if(tr.emerge<=0){tr.v=Math.max(0.3,tr.creep);withPan(trPos(tr),()=>{hornFor(tr);startSound(tr)})}}
+  // coming through the hill: a far-off horn first, then a closer one, chuffing building up for steam trains
+  if(tr.arr){const A=tr.arr,S=tr.segs[0],rem=S.path?S.s0+S.len-tr.head:0,k=A.k=1-Math.max(0,rem)/A.from;
+    if(!tr.h1&&k>0.12){tr.h1=1;withPan(A.p,()=>softly(0.25,true,()=>hornFor(tr)))}
+    if(!tr.h2&&k>0.62){tr.h2=1;withPan(A.p,()=>softly(0.6,true,()=>hornFor(tr)))}
+    if(tr.T.steam){tr.chuffT-=dt;if(tr.chuffT<0){tr.chuffT=0.24/tr.speed;withPan(A.p,()=>softly(0.15+0.7*k*k,true,()=>chuff(0.09,tr.kind==='bigboy'?0.75:1)))}}
+    if(rem<0.7||tr.dir<0){tr.arr=null;withPan(trPos(tr),()=>{hornFor(tr);startSound(tr)})}}
   // the train that didn't back up waits until the other one has backed past a switch and gone off down the other track
-  if(tr.holdFor&&tr.emerge<=0){const h=tr.holdFor;tr.holdT+=dt;
+  if(tr.holdFor){const h=tr.holdFor;tr.holdT+=dt;
     if(!trains.includes(h)||tr.holdT>18||(!h.backing&&!h.avoid&&(!h.swTile||!h.segs.some(sg=>sg.c===h.swTile))))tr.holdFor=null;else tr.wait=Math.max(tr.wait,0.1)}
   // failsafe: a train that has been stuck waiting for a long time backs off on its own
-  if(tr.emerge<=0&&tr.wait>0){tr.stillT=(tr.stillT||0)+dt;
+  if(tr.wait>0){tr.stillT=(tr.stillT||0)+dt;
     if(tr.stillT>14){tr.stillT=0;tr.holdFor=null;tr.wait=0.3;tr.dir*=-1;tr.backing=true;tr.avoid=null;tr.swTile=null}}else tr.stillT=0;
-  if(tr.emerge>0){}else if(tr.wait>0){tr.wait-=dt;tr.v=0}
+  if(tr.wait>0){tr.wait-=dt;tr.v=0}
   else{let tgt=tr.speed;
     // look a little ahead: fast trains ease off for curves (all curves here are fairly tight)
     if(tr.speed>2.5){const a=sample(tr,tr.head,40).t,ax=a.x,az=a.z,b=sample(tr,tr.head+tr.dir*0.9,41).t;
@@ -3735,26 +3783,26 @@ function updateTrain(tr,dt){
   const tail=tr.head-span;
   while(tr.segs.length>1&&tr.segs[0].s0+tr.segs[0].len<tail-0.5)tr.segs.shift();
   while(tr.segs.length>1&&tr.segs[tr.segs.length-1].s0>tr.head+0.5)tr.segs.pop();
-  // whole train has gone into a tunnel: it leaves the valley
+  // the last car has crossed the edge of the map: the train has left the valley
   const L=tr.segs[tr.segs.length-1],F=tr.segs[0];
-  if(tr.dir>0&&L.tunnel&&!L.thru&&L.aE!=null&&tail>L.s0+0.7){removeTrain(tr);return}
-  if(tr.dir<0&&F.tunnel&&!F.thru&&F.bE!=null&&tr.head<F.s0+F.len-0.7){removeTrain(tr);return}
+  if(tr.dir>0&&L.tunnel&&!L.thru&&L.aE!=null&&tail>L.s0+L.path.out+0.6){leaveMap(tr);return}
+  if(tr.dir<0&&F.tunnel&&!F.thru&&F.bE!=null&&tr.head<F.s0+F.len-F.path.out-0.6){leaveMap(tr);return}
   tr.hop=Math.max(0,tr.hop-dt*2.5);
   tr.cars.forEach((m,i)=>{
-    const{p,t,depth,seg,pitch}=sample(tr,tr.head-i*tr.gap,i);
-    m.visible=depth<0.7;
-    const ls=tr.lastSeg[i];if(ls&&ls!==seg&&m.visible&&tr.wait<=0&&ls.c!==seg.c){}tr.lastSeg[i]=seg;tr.pos[i]=m.visible?p:null;
+    const S=sample(tr,tr.head-i*tr.gap,i),{p,t,seg,pitch,gone}=S,inn=S.in;
+    m.userData.open=!gone&&inn<1.1;m.visible=!gone&&inn<4;        // deeper than that the hill is in the way anyway, no need to draw it
+    tr.lastSeg[i]=seg;tr.pos[i]=gone?null:p;
     const bob=Math.abs(Math.sin(time*14+i*1.3))*0.012;
     const hop=Math.sin(tr.hop*Math.PI)*0.25*(i===0?1:0.7);
     m.position.set(p.x,p.y+0.03+bob+hop,p.z);m.rotation.set(0,Math.atan2(-t.z,t.x),pitch);
   });
   const eng=tr.cars[0];
-  if(eng.userData.chimney&&eng.visible&&tr.wait<=0){
+  if(eng.userData.chimney&&eng.userData.open&&tr.wait<=0){
     tr.puff-=dt;
     if(tr.puff<0){tr.puff=tr.T.steam?0.3/Math.max(0.3,tr.v??tr.speed):0.7;eng.updateMatrixWorld();
       puff(eng.localToWorld(eng.userData.chimney.clone()),false,tr.T.smoke,tr.T.steam?1:0.6)}
   }
-  if(tr.T.steam&&eng.visible&&tr.wait<=0){tr.chuffT-=dt;
+  if(tr.T.steam&&!tr.arr&&eng.userData.open&&tr.wait<=0){tr.chuffT-=dt;
     if(tr.chuffT<0){tr.chuffT=0.24/Math.max(0.3,tr.v??tr.speed);const nSteam=trains.filter(x=>x.T.steam).length;withPan(trPos(tr),()=>chuff(0.09/Math.sqrt(nSteam),tr.kind==='bigboy'?0.75:tr.kind==='mallard'?1.1:1))}}
 }
 const puffGeo=new THREE.SphereGeometry(0.09,8,6);
@@ -3799,7 +3847,7 @@ function bumpTrains(){
       if(back.backing){other.holdFor=back;other.holdT=0}}
     other.wait=Math.max(other.wait,back?1.2:0.9);other.bumpCd=1.6;other.hop=Math.max(other.hop,0.3);
     withPan(f,brake);
-    const p=f.clone().lerp(b.pos[0]||f,0.5);p.y=TOP+0.5;for(let i=0;i<4;i++)puff(p,true,0xfff6c0,0.7);
+    const p=f.clone().lerp(b.pos[0]||f,0.5);p.y=TOP+0.5;if(a.cars[a.dir>0?0:a.n-1].userData.open)for(let i=0;i<4;i++)puff(p,true,0xfff6c0,0.7);
     tone(330,'triangle',0.3,0.25,0.6);
   }
 }
@@ -3873,8 +3921,10 @@ function eraseCell(c){
     if(o!==c){const oe=o===P.b?P.eb:P.ea,ex=nb(o,oe);o.conns.clear();rebuildTrack(o);
       if(ex){ex.conns.delete(opp(oe));if(ex.conns.size===0)eraseCell(ex);else rebuildTrack(ex)}}}
   // a train sitting on this piece goes poof and a new one comes later
-  for(const tr of trains.slice())if(tr.pos.some(p=>p&&(p.x-c.pos.x)**2+(p.z-c.pos.z)**2<0.85)){
-    tr.pos.forEach(p=>{if(p)puff(p.clone().setY(p.y+0.3),true,0xffffff,0.8)});removeTrain(tr)}
+  // (closing a tunnel takes any train that is inside it along)
+  const shut=c.cliff&&c.tun?c.tun.path:null;
+  for(const tr of trains.slice())if(tr.segs.some(sg=>shut&&sg.path===shut)||tr.pos.some((p,i)=>p&&tr.cars[i].userData.open&&(p.x-c.pos.x)**2+(p.z-c.pos.z)**2<0.85)){
+    tr.pos.forEach((p,i)=>{if(p&&tr.cars[i].userData.open)puff(p.clone().setY(p.y+0.3),true,0xffffff,0.8)});removeTrain(tr)}
   const touched=new Set();
   for(const e of c.conns){const n=nb(c,e);if(n){n.conns.delete(opp(e));touched.add(n)}}
   c.conns.clear();c.sw=0;c.leverAng=null;c.bridge=null;if(!c.cliff)c.track=false;
@@ -3946,7 +3996,7 @@ renderer.domElement.addEventListener('pointerdown',e=>{
   // a second finger turns both fingers into a pan/zoom gesture (no drawing)
   if([...ptrs.values()].some(st=>!st.pan)){for(const st of ptrs.values()){clearTimeout(st.hold);clearTimeout(st.shake);if(st.start)stopShake(st.start);st.gesture=true}
     ptrs.set(e.pointerId,{gesture:true,cx:e.clientX,cy:e.clientY});hideGhost();VIEW.follow=null;GEST=null;gestureMove();return}
-  const lever=leverAt(e),hits=lever?[]:ray.intersectObjects(trainObjs.filter(o=>o.visible),true);
+  const lever=leverAt(e),hits=lever?[]:ray.intersectObjects(trainObjs.filter(o=>o.visible&&o.userData.open),true);
   if(hits.length){let o=hits[0].object;while(o&&!o.userData.train)o=o.parent;
     if(o){const tr=o.userData.train;withPan(trPos(tr),()=>hornFor(tr));tr.hop=1;tr.cars[0].updateMatrixWorld();
       const p=tr.cars[0].localToWorld(new V3(0.15,0.6,0));for(let i=0;i<6;i++)puff(p,true);
@@ -4046,7 +4096,7 @@ function updateDayNight(dt){
   hemi.groundColor.copy(gNight).lerp(gDay,B);
   renderer.setClearColor(_bg.copy(bgNight).lerp(bgDay,B));
   lampMat.emissiveIntensity=0.15+NIGHT*1.4;
-  updateTunnels(L);tailMat.emissiveIntensity=NIGHT*1.5;
+  updateTunnels();tailMat.emissiveIntensity=NIGHT*1.5;
   glowMats.forEach(m=>m.emissiveIntensity=NIGHT*0.9);
   winMat.emissiveIntensity=NIGHT*1.3;switchMat.emissiveIntensity=NIGHT*0.9;leverRed.emissiveIntensity=NIGHT*0.55;
   poolMat.opacity=NIGHT*(0.6+0.35*GLOOM);redPoolMat.opacity=NIGHT*(0.5+0.3*GLOOM);
@@ -4371,7 +4421,7 @@ renderer.setAnimationLoop(()=>{
   const now=performance.now();const dt=Math.min(0.05,(now-last)/1000);last=now;time+=dt;
   for(let i=tweens.length-1;i>=0;i--){const tw=tweens[i];tw.t+=dt;const k=Math.min(1,tw.t/tw.d);tw.f(k);if(k>=1){tweens.splice(i,1);tw.done&&tw.done()}}
   for(const tr of trains.slice())updateTrain(tr,dt);
-  updateView(dt);updateCritters(dt);updateDayNight(dt);updateWeather(dt);updatePlateau(dt);updateHarbor(dt);updateFlies(dt);if(rocksDirty)fitPortalRocks();watchFps(dt);updateShake();
+  updateView(dt);updateCritters(dt);updateDayNight(dt);updateWeather(dt);updatePlateau(dt);updateHarbor(dt);updateFlies(dt);watchFps(dt);updateShake();
   if(shadowDirty>0){shadowDirty--;if(shadowDirty%10===0)renderer.shadowMap.needsUpdate=true}
   birdT-=dt;if(birdT<0){birdT=rnd(3,9);const quiet=(wx.rain||0)>0.3||(wx.snowF||0)>0.3;if(quiet){}else if(NIGHT<0.5)birdSong();else if((wx.snow||0)<0.3&&wx.day!==6&&wx.day!==7){crickets();birdT=rnd(1.5,4)}}
   flockT-=dt;if(flockT<0){flockT=rnd(14,28);if(NIGHT<0.3&&(wx.rain||0)<0.4&&(wx.snowF||0)<0.4)launchFlock()}
